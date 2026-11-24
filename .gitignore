@@ -1,0 +1,11 @@
+.DS_Store
+node_modules/
+coverage/
+dist/
+*.log
+*.tmp
+.env
+.env.*
+.sloptimize/
+.worktrees/
+worktrees/

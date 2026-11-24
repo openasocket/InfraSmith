@@ -1,0 +1,28 @@
+# InfraSmith Build Phase 1: Package Metadata, 8-Harness Manifests & Seed Stores
+
+<!-- MAESTRO:MODEL tier="medium" effort="medium" reason="Scaffolding manifests, package metadata, LICENSE, SPEC.md, and initial JSON seeds follows well-defined Crew Universe schemas and benefits from balanced precision without requiring maximum reasoning." -->
+
+> **Playbook Type:** Task-based multi-phase build playbook (each `- [ ]` task runs in a fresh agent context).
+> **Canonical Pitch String (must match identically across every manifest):**
+> `Every deployment should be reproducible from versioned IaC, observable with a verified 1-click rollback, hard-capped on cloud spend, and locked to compliant enclaves before a single packet shifts to production.`
+
+- [ ] Create `LICENSE`, `SPEC.md`, and `package.json` at the repository root:
+  - Create `LICENSE` with a standard MIT License attributed to `InfraSmith Contributors` (current year 2026).
+  - Create `package.json` with zero external dependencies (`"name": "infrasmith"`, `"version": "0.1.0"`, `"private": true`, `"description"` set to the exact Canonical Pitch String above, `"license": "MIT"`, `"repository": "https://github.com/openasocket/InfraSmith"`, `"engines": { "node": ">=18" }`, `"pi": "./pi-extension/index.js"`, `"bin": { "infrasmith-sync": "./scripts/install-all.js" }`, `"scripts": { "test": "node --test test/*.test.js", "sync": "node scripts/install-all.js", "install:all": "node scripts/install-all.js" }`).
+  - Create `SPEC.md` documenting the full InfraSmith target repository layout (`AGENTS.md`, `README.md`, `CREW_PROTOCOL.md`, `LICENSE`, `package.json`, all 8-harness manifests, `agents/`, `skills/`, `hooks/` including `memory.js` and `enclave.js`, `pi-extension/`, `.opencode/plugins/infrasmith.mjs`, `.crew/universe-links.json`, `.crew/sparks.example.yaml`, `scripts/install-all.js`, and `test/`), the 3 Non-Negotiable Gates (`IaC-Reproducible`, `Observable-or-Rollback`, `FinOps-Capped`), the Dark-Only 2 a.m. NOC / Grafana Wall posture (Didot `C✦` / `Crew✦` house harmony), the 3-Tier Memory contract (Compliance Compartment Wall + Anti-Memory-Poisoning Gate), Crew Spark (`✦`) integration, and acceptance criteria.
+  - Verify `package.json` parses cleanly with `node -e "JSON.parse(require('fs').readFileSync('package.json','utf8'))"` and contains zero absolute local paths.
+
+- [ ] Create all 8-harness plugin manifests using the exact Canonical Pitch String and strict hook-split parity:
+  - Create `plugin.json` (root manifest for Antigravity CLI & generic hosts — MUST NOT contain a `"hooks"` key; sets `"name": "infrasmith"`, `"version": "0.1.0"`, `"description"`, `"skills": "./skills"`, `"agents": "./agents"`).
+  - Create `skills/plugin.json` (Grok/skills manifest — MUST NOT contain a `"hooks"` key; sets `"name": "infrasmith"`, `"version": "0.1.0"`, `"description"`, `"skills": "."`).
+  - Create `gemini-extension.json` (`"name": "infrasmith"`, `"version": "0.1.0"`, `"description"`, `"contextFileName": "AGENTS.md"`).
+  - Create `.claude-plugin/plugin.json` (`"name": "infrasmith"`, `"version": "0.1.0"`, `"description"`, `"author": { "name": "infrasmith contributors" }`, `"keywords": ["devops", "sre", "cloudops", "iac", "rollback", "finops", "observability", "cmmc", "vibes"]`, `"hooks": ["./hooks/claude-hooks.json"]`) and `.claude-plugin/marketplace.json` (matching Claude marketplace schema pointing to `openasocket/InfraSmith` with the same Canonical Pitch String on both top-level and `plugins[0]`).
+  - Create `.codex-plugin/plugin.json` (`"name": "infrasmith"`, `"version": "0.1.0"`, `"description"`, `"skills": "./skills"`, `"hooks": "./hooks/claude-hooks.json"`).
+  - Create `.github/plugin/plugin.json` (MUST NOT contain a `"hooks"` key; declares `"name": "infrasmith"`, `"version": "0.1.0"`, `"description"`, `"skills": "../../skills"`) and `.github/copilot-instructions.md` summarizing the InfraSmith (`Zero-Downtime Zack` / `Zero-Downtime Zoe`) 3 Gates, 5-Rung Reliability Ladder, regulated enclave locks, and `[INFRASMITH-DEPLOY]` footer.
+  - Create `.grok-plugin/marketplace.json` with `plugins[0].source` set to `"./skills"` and `plugins[0].description` set to the exact Canonical Pitch String.
+  - Verify that `hooks/hooks.json` does NOT exist and that every created JSON file parses cleanly via `node -e`.
+
+- [ ] Create the censored initial single-owner store `.infrasmith.json` and repo-safe `.crew/universe-links.json`:
+  - Create `.infrasmith.json` with `"shared": true`, `"persona": "zack"`, `"themePosture": "dark-only"`, `"enclavePosture": "commercial"`, `"allowedDeployTargets": ["local-sandbox"]`, `"finopsCapUsd": 250`, `"sloTargets": { "availabilityPct": 99.9, "p95LatencyMs": 250, "rollbackSloSeconds": 60 }`, `"pipelines": []`, `"iamAudit": { "wildcardsFound": 0, "staticKeysFound": 0, "clickopsDriftCount": 0 }`, and `"memoryDigest": { "compartment": "commercial", "preferencesCount": 0, "insightsCount": 0, "learnedSkillsCount": 0, "deadEndsCount": 0 }`.
+  - Create `.crew/universe-links.json` (schemaVersion 1, `"projectSlug": "infrasmith"`, `"teamGroup": "THE CREW"`, `"role": "ship-and-run-sre"`, `"canonicalAgentName": "InfraSmith-AntiGravity"`, `"harness": "antigravity"`, `"upstreamDeps": ["crew-app", "neckbeard", "propellerhead", "rainmaker"]`, `"downstreamSubscribers": ["crew-app"]`, `"canonContracts": ["crew-wire-protocol-v2", "3-tier-memory-v1", "crew-spark-v1", "brand-typography-didot"]`) with zero absolute filesystem paths, zero static UUIDs, and zero secrets.
+  - Verify both files parse cleanly via `node -e` and contain zero URLs, IP addresses, emails, or local home paths.
