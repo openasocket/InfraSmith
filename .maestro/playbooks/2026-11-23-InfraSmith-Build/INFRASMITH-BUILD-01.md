@@ -6,7 +6,7 @@
 > **Canonical Pitch String (must match identically across every manifest):**
 > `Every deployment should be reproducible from versioned IaC, observable with a verified 1-click rollback, hard-capped on cloud spend, and locked to compliant enclaves before a single packet shifts to production.`
 
-- [ ] Create `LICENSE`, `SPEC.md`, and `package.json` at the repository root:
+- [x] Create `LICENSE`, `SPEC.md`, and `package.json` at the repository root:
   - Create `LICENSE` with a standard MIT License attributed to `InfraSmith Contributors` (year 2026).
   - Create `package.json` with zero external dependencies (`"name": "infrasmith"`, `"version": "0.1.0"`, `"private": true`, `"description"` set to the exact Canonical Pitch String above, `"license": "MIT"`, `"repository": "https://github.com/openasocket/InfraSmith"`, `"engines": { "node": ">=18" }`, `"pi": "./pi-extension/index.js"`, `"bin": { "infrasmith-sync": "./scripts/install-all.js" }`, `"scripts": { "test": "node --test test/*.test.js", "sync": "node scripts/install-all.js", "install:all": "node scripts/install-all.js", "build:assets": "node scripts/build-assets.js" }`).
   - Create `SPEC.md` documenting:
@@ -15,6 +15,7 @@
     3. Unified `$CREW_CONFIG_DIR` (`~/.config/crew`) 3-Tier Memory contract (`memory/agents/infrasmith/{preferences.jsonl,insights.jsonl,learned-skills/<slug>.md,dead-ends.jsonl}`, `memory/teams/<team>/`, `memory/grpo-signals.jsonl`, and enclave-isolated `enclaves/<enclave-id>/...`), unified `< 4096`-byte LF-only JSONL record envelope, Hard Compliance Compartment Wall, Memory Write Authority, and `/infrasmith-memory` Inspector.
     4. Regulated GovCloud/BAA/PCI enclave deploy locks (`CMMC` / `FinSec` / `HIPAA`), `DomainCraft` FinOps compute/disk/stdout & safe-weights ceilings (`INV-DC-05`, `INV-DC-08`, `INV-DC-09`, `INV-DC-10`, `INV-DC-11`), read-only protection of `.crew.json` / `.ai-audit/` / `evals/golden/`, Crew Spark (`✦`) `.crew/sparks.yaml` (with optional `.maestro/cue.yaml` read-fallback compat), and hermetic `scripts/install-all.js` (`RT-GATE-10`).
   - Verify `package.json` parses cleanly with `node -e "JSON.parse(require('fs').readFileSync('package.json','utf8'))"` and neither `package.json` nor `SPEC.md` contains absolute local filesystem paths.
+  - _Completed:_ Created MIT `LICENSE` (2026 `InfraSmith Contributors`), zero-dependency `package.json` with exact Canonical Pitch String, and full `SPEC.md` covering layout, gates/visual posture/13-persona order, `$CREW_CONFIG_DIR` 3-Tier Memory, regulated enclaves, `DomainCraft` ceilings, Crew Spark (`✦`), and `RT-GATE-10` installer; verified JSON parsing and zero local filesystem paths or forbidden tokens.
 
 - [ ] Create all 8-harness plugin manifests using the exact Canonical Pitch String and strict Founding-5 hook-split parity:
   - Create `plugin.json` (root manifest for Antigravity CLI & generic hosts — MUST NOT contain a `"hooks"` key; sets `"name": "infrasmith"`, `"version": "0.1.0"`, `"description"`, `"skills": "./skills"`, `"agents": "./agents"`).
