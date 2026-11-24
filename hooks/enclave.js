@@ -1,0 +1,626 @@
+'use strict';
+// Regulated Team Enclave policy (CMMC / FinSec / HIPAA), CloudOps/IAM/ClickOps/FinOps
+// static scanners, and DomainCraft Safe-Weights (INV-DC-09), FinOps/Stdout (INV-DC-05),
+// and Sovereign Chain (INV-DC-10 / INV-DC-11) enforcers. Zero external dependencies.
+
+const ENCLAVE_POSTURES = ['commercial', 'cmmc', 'finsec', 'hipaa'];
+
+const DEFAULT_DOMAINCRAFT_CEILINGS = Object.freeze({
+  maxTrainingBudgetUsd: 50,
+  maxDiskGb: 25,
+  maxConcurrentTrainJobs: 1,
+  maxToolStdoutTokens: 1024,
+  requireSafeWeightsOnly: true,
+});
+
+const ENCLAVE_TARGET_RULES = Object.freeze({
+  commercial: [
+    /^[a-z0-9][a-z0-9._-]{0,63}$/,
+  ],
+  cmmc: [
+    /^aws-govcloud(?:-[a-z0-9-]+)?$/,
+    /^(?:aws-)?us-gov-[a-z0-9-]+$/,
+    /^azure-gov(?:[a-z0-9-]*)?$/,
+    /^fedramp-[a-z0-9-]+$/,
+    /^local-enclave(?:-[a-z0-9-]+)?$/,
+    /^airgapped-[a-z0-9-]+$/,
+  ],
+  hipaa: [
+    /^baa-[a-z0-9-]+$/,
+    /^aws-hipaa-[a-z0-9-]+$/,
+    /^gcp-hipaa-[a-z0-9-]+$/,
+    /^azure-hipaa-[a-z0-9-]+$/,
+    /^aws-govcloud(?:-[a-z0-9-]+)?$/,
+    /^local-enclave(?:-[a-z0-9-]+)?$/,
+  ],
+  finsec: [
+    /^pci-[a-z0-9-]+$/,
+    /^finsec-[a-z0-9-]+$/,
+    /^soc2-enclave-[a-z0-9-]+$/,
+    /^aws-govcloud(?:-[a-z0-9-]+)?$/,
+    /^local-enclave(?:-[a-z0-9-]+)?$/,
+  ],
+});
+
+// Commercial / public regions and consumer SaaS clouds forbidden under regulated enclaves.
+const COMMERCIAL_FORBIDDEN_TARGETS = [
+  /^(?:aws-)?us-(?:east|west)-[0-9]+$/,
+  /^(?:aws-)?(?:eu|ap|ca|sa|me|af)-(?:north|south|east|west|central|northeast|southeast|southwest|northwest)-[0-9]+$/,
+  /^(?:gcp-)?(?:us|europe|asia)-(?:central|east|west|north|south|northeast|southeast)[0-9]+$/,
+  /^(?:azure-)?(?:eastus|westus|centralus|northeurope|westeurope)[0-9]*$/,
+  /^fly(?:-[a-z0-9-]+)?$/,
+  /^vercel(?:-[a-z0-9-]+)?$/,
+  /^netlify(?:-[a-z0-9-]+)?$/,
+  /^heroku(?:-[a-z0-9-]+)?$/,
+  /^render(?:-[a-z0-9-]+)?$/,
+  /^cloudflare(?:-[a-z0-9-]+)?$/,
+  /^public(?:-[a-z0-9-]+)?$/,
+  /^local-sandbox$/,
+];
+
+const UNSAFE_TARGET_CHARS = /(?:https?:\/\/|\s|[\\/]|@|\.\.|\0|:(?!$)|^\d{1,3}(?:\.\d{1,3}){3}$)/i;
+
+function normalizeEnclavePosture(value) {
+  const v = String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-');
+  if (!v) return null;
+  if (v === 'commercial' || v === 'standard' || v === 'public' || v === 'default') return 'commercial';
+  if (v === 'cmmc' || v === 'cmmc-2' || v === 'cmmc2' || v === 'govcloud' || v === 'fedramp' || v === 'nist-800-171') {
+    return 'cmmc';
+  }
+  if (v === 'finsec' || v === 'pci' || v === 'pci-dss' || v === 'soc2-finsec') return 'finsec';
+  if (v === 'hipaa' || v === 'healthtech' || v === 'phi' || v === 'baa') return 'hipaa';
+  return null;
+}
+
+function isCommercialForbiddenTarget(target) {
+  return COMMERCIAL_FORBIDDEN_TARGETS.some((re) => re.test(target));
+}
+
+function matchesAllowlistPattern(target, pattern) {
+  const clean = String(pattern || '').trim().toLowerCase();
+  if (!clean) return false;
+  if (clean.endsWith('*')) {
+    const prefix = clean.slice(0, -1);
+    return prefix.length > 0 && target.startsWith(prefix);
+  }
+  return target === clean;
+}
+
+function validateDeployTargetForEnclave(target, posture = 'commercial', explicitAllowlist = []) {
+  const rawTarget = String(target || '').trim().toLowerCase();
+  if (!rawTarget) {
+    return { allowed: false, reason: 'Deploy target is empty' };
+  }
+  if (UNSAFE_TARGET_CHARS.test(rawTarget) || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(rawTarget)) {
+    return { allowed: false, reason: `Deploy target "${rawTarget.slice(0, 48)}" is not a sanitized target slug` };
+  }
+
+  const normPosture = posture === undefined || posture === null || posture === ''
+    ? 'commercial'
+    : normalizeEnclavePosture(posture);
+
+  if (!normPosture) {
+    return { allowed: false, reason: `Unrecognized enclave posture "${String(posture).slice(0, 32)}" (fail closed)` };
+  }
+
+  if (normPosture === 'commercial') {
+    return { allowed: true, reason: null };
+  }
+
+  // Non-bypassable regulated enclave check: commercial/public targets are always rejected.
+  if (isCommercialForbiddenTarget(rawTarget)) {
+    return {
+      allowed: false,
+      reason: `Regulated ${normPosture.toUpperCase()} enclave blocks commercial/public deploy target "${rawTarget}" (INV-DC-10)`,
+    };
+  }
+
+  const rules = ENCLAVE_TARGET_RULES[normPosture] || [];
+  if (rules.some((re) => re.test(rawTarget))) {
+    return { allowed: true, reason: null };
+  }
+
+  if (Array.isArray(explicitAllowlist) && explicitAllowlist.length > 0) {
+    const matched = explicitAllowlist.some((entry) => {
+      const cleanEntry = String(entry || '').trim().toLowerCase();
+      if (!cleanEntry || isCommercialForbiddenTarget(cleanEntry.replace(/\*$/, ''))) return false;
+      return matchesAllowlistPattern(rawTarget, cleanEntry);
+    });
+    if (matched) {
+      return { allowed: true, reason: null };
+    }
+  }
+
+  return {
+    allowed: false,
+    reason: `Deploy target "${rawTarget}" is not allowlisted for regulated ${normPosture.toUpperCase()} enclave (INV-DC-10)`,
+  };
+}
+
+// Extracts candidate deploy targets/regions from IaC, manifests, or deploy CLI commands.
+function extractDeployTargets(text) {
+  const s = String(text || '');
+  if (!s) return [];
+  const found = new Set();
+
+  const patterns = [
+    /\b(?:region|aws_region|deploy_target|deployTarget|target_region|targetRegion|location|cloud_region)\s*[:=]\s*["']?([a-z0-9][a-z0-9._-]{1,63})["']?/gi,
+    /(?:--region|--target|--enclave-target|-r)\s+(?:=\s*)?["']?([a-z0-9][a-z0-9._-]{1,63})["']?/gi,
+    /\b(aws-govcloud(?:-[a-z0-9-]+)?|(?:aws-)?us-gov-[a-z0-9-]+|(?:aws-)?us-(?:east|west)-[0-9]+|azure-gov[a-z0-9-]*|fedramp-[a-z0-9-]+|baa-[a-z0-9-]+|aws-hipaa-[a-z0-9-]+|gcp-hipaa-[a-z0-9-]+|azure-hipaa-[a-z0-9-]+|pci-[a-z0-9-]+|finsec-[a-z0-9-]+|soc2-enclave-[a-z0-9-]+|airgapped-[a-z0-9-]+|local-enclave(?:-[a-z0-9-]+)?|fly-[a-z0-9-]+|public-[a-z0-9-]+)\b/gi,
+    /\b(vercel)\b\s+(?:--prod|deploy)\b/gi,
+    /\bfly(?:ctl)?\s+deploy\b/gi,
+  ];
+
+  for (const re of patterns) {
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      if (m[1]) {
+        found.add(m[1].toLowerCase());
+      } else if (/^fly(?:ctl)?\s+deploy/i.test(m[0])) {
+        found.add('fly-public');
+      }
+    }
+  }
+
+  return Array.from(found);
+}
+
+// 1. IAM Wildcard Scanner (IaC-Reproducible gate)
+function findIamWildcard(text) {
+  const s = String(text || '');
+  if (!s) return null;
+
+  // JSON IAM Action: "*" or Action: ["*"] or Action: ["*:*"]
+  if (/["']Action["']\s*:\s*(?:["']\*(?::\*)?["']|\[\s*(?:[^\]\n]*,\s*)?["']\*(?::\*)?["'])/i.test(s)) {
+    return 'IAM wildcard Action ("*" or "*:*") detected — scope permissions to least-privilege actions';
+  }
+
+  // HCL / Terraform aws_iam_policy_document actions = ["*"] or ["*:*"]
+  if (/\bactions\s*=\s*\[\s*(?:[^\]]*,\s*)?["']\*(?::\*)?["']/i.test(s)) {
+    return 'Terraform IAM wildcard actions = ["*"] detected — scope permissions to explicit actions';
+  }
+
+  // Explicit quoted or YAML *:* wildcard action
+  if (/(?:["']\*:\*["']|\bAction\b[^\n]*\*:\*|\bactions\b[^\n]*\*:\*|-\s*\*:\*(?:\s|$))/i.test(s)) {
+    return 'IAM wildcard "*:*" detected — replace with least-privilege service actions';
+  }
+
+  // Service-level wildcard (e.g. "s3:*") paired with wildcard Resource "*"
+  if (
+    /["']Action["']\s*:\s*(?:["'][a-z0-9-]+:\*["']|\[\s*[^\]]*["'][a-z0-9-]+:\*["'][^\]]*\])/i.test(s) &&
+    /["']Resource["']\s*:\s*(?:["']\*["']|\[\s*["']\*["']\s*\])/i.test(s)
+  ) {
+    return 'IAM service wildcard ("<svc>:*") paired with Resource "*" detected — scope both action and resource ARN';
+  }
+
+  // Unmanaged AWS AdministratorAccess managed policy attachment
+  if (
+    /arn:aws(?:-us-gov)?:iam::aws:policy\/AdministratorAccess\b/i.test(s) ||
+    /\b(?:policy_arn|managed_policy_arns|role|PolicyName)\b[^\n]*["']AdministratorAccess["']/i.test(s)
+  ) {
+    return 'Unmanaged AdministratorAccess wildcard policy detected — grant least-privilege scoped IAM policy';
+  }
+
+  // Kubernetes RBAC wildcard: verbs ["*"] + resources ["*"] (inline or YAML list)
+  const hasWildcardVerbs =
+    /\bverbs\s*:\s*\[[^\]]*["']\*["'][^\]]*\]/i.test(s) ||
+    /\bverbs\s*:\s*\n(?:\s*-\s*[^\n]+\n)*?\s*-\s*["']?\*["']?(?:\s|$)/i.test(s);
+  const hasWildcardResources =
+    /\bresources\s*:\s*\[[^\]]*["']\*["'][^\]]*\]/i.test(s) ||
+    /\bresources\s*:\s*\n(?:\s*-\s*[^\n]+\n)*?\s*-\s*["']?\*["']?(?:\s|$)/i.test(s);
+  if (hasWildcardVerbs && hasWildcardResources) {
+    return 'Kubernetes RBAC wildcard (verbs: ["*"] + resources: ["*"]) detected — scope to exact verbs and resources';
+  }
+
+  return null;
+}
+
+// 2. ClickOps / Destructive Unreviewed Command Scanner
+function findClickOpsCommand(cmd) {
+  const s = String(cmd || '').trim();
+  if (!s) return null;
+
+  // terraform/tofu apply -auto-approve without a saved plan file
+  const tfApply = /\b(?:terraform|tofu)\s+(?:(?:-chdir=\S+|-[a-zA-Z0-9-]+\s+\S+)\s+)*apply\b([^\n;|&]*)/i.exec(s);
+  if (tfApply) {
+    const rest = tfApply[1] || '';
+    if (/(?:^|\s)-{1,2}auto-approve(?:\s|$|=true)/i.test(rest)) {
+      const hasPlanFile = /(?:^|\s)[^\s-][^\s]*\.(?:tfplan|plan|out)\b/i.test(rest);
+      if (!hasPlanFile) {
+        return 'ClickOps blocked: unreviewed "terraform/tofu apply -auto-approve" without saved plan file — run plan first';
+      }
+    }
+  }
+
+  // terraform/tofu destroy -auto-approve
+  if (/\b(?:terraform|tofu)\s+destroy\b[^\n;|&]*-{1,2}auto-approve\b/i.test(s)) {
+    return 'ClickOps blocked: unreviewed "terraform/tofu destroy -auto-approve" — require explicit plan review';
+  }
+
+  // kubectl edit live cluster mutation
+  if (/\bkubectl\s+(?:[^\n;|&]*\s+)?edit\b/i.test(s)) {
+    return 'ClickOps blocked: "kubectl edit" mutates live cluster state out-of-band — apply versioned IaC instead';
+  }
+
+  // kubectl delete namespace / ns
+  if (/\bkubectl\s+(?:[^\n;|&]*\s+)?delete\s+(?:ns|namespaces?)\b/i.test(s)) {
+    return 'ClickOps blocked: destructive "kubectl delete namespace/ns" — require declarative review and rollback plan';
+  }
+
+  // aws ... delete-* with --force without --dry-run
+  if (
+    /\baws\b[^\n;|&]*\bdelete-[a-z0-9-]+\b[^\n;|&]*--force(?:-[a-z0-9-]+)?\b/i.test(s) &&
+    !/--dry-run\b/i.test(s)
+  ) {
+    return 'ClickOps blocked: destructive "aws ... delete-* --force" without --dry-run — validate declaratively first';
+  }
+
+  return null;
+}
+
+// 3. Unbounded FinOps & Unpinned :latest Scanner (FinOps-Capped / IaC-Reproducible)
+function findUnboundedFinOps(text) {
+  const s = String(text || '');
+  if (!s) return null;
+
+  const hasCapAnnotation = /finops[-_]?cap[-_]?approved|infrasmith\.dev\/finops-cap/i.test(s);
+
+  // Kubernetes HorizontalPodAutoscaler missing maxReplicas or maxReplicas > 100 without cap annotation
+  if (/\bkind\s*:\s*["']?HorizontalPodAutoscaler["']?/i.test(s)) {
+    const maxRepMatch = /\bmaxReplicas\s*:\s*(\d+)/i.exec(s);
+    if (!maxRepMatch) {
+      return 'FinOps violation: Kubernetes HorizontalPodAutoscaler is missing explicit maxReplicas cap';
+    }
+    const maxRep = Number(maxRepMatch[1]);
+    if (maxRep > 100 && !hasCapAnnotation) {
+      return `FinOps violation: HorizontalPodAutoscaler maxReplicas=${maxRep} exceeds 100 without explicit finops-cap-approved annotation`;
+    }
+  }
+
+  // Terraform aws_autoscaling_group missing max_size
+  if (/\bresource\s+["']aws_autoscaling_group["']/i.test(s)) {
+    const maxSizeMatch = /\bmax_size\s*=\s*(\d+)/i.exec(s);
+    if (!maxSizeMatch) {
+      return 'FinOps violation: Terraform aws_autoscaling_group is missing explicit max_size cap';
+    }
+    const maxSize = Number(maxSizeMatch[1]);
+    if (maxSize > 100 && !hasCapAnnotation) {
+      return `FinOps violation: aws_autoscaling_group max_size=${maxSize} exceeds 100 without explicit finops-cap-approved annotation`;
+    }
+  }
+
+  // Unpinned :latest container image tags (Dockerfiles, K8s, Helm, Compose, TF)
+  if (
+    /^\s*FROM\s+[^\s#]+:latest(?:\s|$)/im.test(s) ||
+    /\bimage\s*[:=]\s*["']?[^\s"'#]+:latest["']?(?:\s|$|,|\})/im.test(s) ||
+    /\bdocker\s+(?:pull|run)\s+[^\n]*:latest(?:\s|$)/im.test(s)
+  ) {
+    return 'IaC violation: unpinned ":latest" container image tag detected — pin an immutable tag or @sha256 digest';
+  }
+
+  return null;
+}
+
+function luhnCheck(digits) {
+  if (!/^\d{13,19}$/.test(digits)) return false;
+  let sum = 0;
+  let alt = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let n = digits.charCodeAt(i) - 48;
+    if (alt) {
+      n *= 2;
+      if (n > 9) n -= 9;
+    }
+    sum += n;
+    alt = !alt;
+  }
+  return sum % 10 === 0;
+}
+
+// 4. Regulated Data Leak Scanner (CUI/ITAR, PCI PAN, HIPAA PHI, SSN)
+function findRegulatedDataLeak(text, posture = 'commercial') {
+  const s = String(text || '');
+  if (!s) return null;
+  const normPosture = normalizeEnclavePosture(posture) || 'commercial';
+  const ctx = normPosture === 'commercial' ? '' : ` [${normPosture.toUpperCase()} enclave]`;
+
+  // CUI / ITAR markings
+  if (
+    /\b(?:CUI\/\/(?:SP-[A-Z0-9-]+|BASIC|SPECIFIED)|CONTROLLED\s+UNCLASSIFIED\s+INFORMATION|ITAR\s+(?:CONTROLLED|RESTRICTED|TECHNICAL\s+DATA)|NOFORN|FOUO\/\/)\b/.test(s)
+  ) {
+    return `Regulated data leak: CUI/ITAR defense marking detected${ctx}`;
+  }
+
+  // PCI PAN (16-digit card literal with Visa/MC/Discover/JCB IIN prefix + Luhn check)
+  const panCandidates = s.match(/\b(?:4\d{3}|5[1-5]\d{2}|6011|65\d{2}|35\d{2})(?:[\s-]?\d{4}){3}\b/g);
+  if (panCandidates) {
+    for (const candidate of panCandidates) {
+      const digits = candidate.replace(/[\s-]/g, '');
+      if (digits.length === 16 && luhnCheck(digits)) {
+        return `Regulated data leak: PCI PAN 16-digit card literal detected${ctx}`;
+      }
+    }
+  }
+
+  // HIPAA PHI marker tags
+  if (
+    /\b(?:HIPAA_PHI|PHI_RECORD|PATIENT_MRN|MEDICAL_RECORD_NUMBER|PROTECTED\s+HEALTH\s+INFORMATION|PATIENT_DOB\s*[:=]|MRN\s*[:=-]\s*\d{5,}|ICD-?10\s*[:=-]\s*[A-Z]\d{2})\b/i.test(s) ||
+    /<phi_data\b/i.test(s)
+  ) {
+    return `Regulated data leak: HIPAA PHI marker detected${ctx}`;
+  }
+
+  // SSN literals (XXX-XX-XXXX, excluding invalid prefixes 000, 666, 9xx and 00 / 0000)
+  if (/\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b/.test(s)) {
+    return `Regulated data leak: SSN literal detected${ctx}`;
+  }
+
+  return null;
+}
+
+// 5. DomainCraft Safe Weights Only Scanner (INV-DC-09)
+function findUnsafeWeightFormat(text, filePath = '') {
+  const fp = String(filePath || '').trim();
+  const s = String(text || '');
+
+  // Check file path extension directly
+  if (fp && /\.(?:pkl|pickle|joblib|pt|pth|ckpt)$/i.test(fp)) {
+    return `DomainCraft INV-DC-09 violation: unsafe executable weight file "${fp}" — use memory-safe safetensors, GGUF, ONNX, or JSON tree dumps`;
+  }
+
+  if (!s) return null;
+
+  // Direct pickle / joblib deserialization calls
+  if (/\b(?:c?[Pp]ickle|dill|cloudpickle)\.loads?\s*\(/.test(s)) {
+    return 'DomainCraft INV-DC-09 violation: pickle.load() executes arbitrary code — load safetensors, GGUF, or ONNX instead';
+  }
+  if (/\bjoblib\.load\s*\(/.test(s)) {
+    return 'DomainCraft INV-DC-09 violation: joblib.load() uses unsafe pickle deserialization — export model to ONNX or safetensors';
+  }
+
+  // torch.load(...) without weights_only=True
+  const torchRe = /\btorch\.load\s*\(/g;
+  let tm;
+  while ((tm = torchRe.exec(s)) !== null) {
+    // Extract up to matching closing parenthesis (bounded scan)
+    let depth = 1;
+    let i = tm.index + tm[0].length;
+    const limit = Math.min(s.length, i + 512);
+    while (i < limit && depth > 0) {
+      if (s[i] === '(') depth++;
+      else if (s[i] === ')') depth--;
+      i++;
+    }
+    const callArgs = s.slice(tm.index + tm[0].length, Math.max(tm.index + tm[0].length, i - 1));
+    if (!/\bweights_only\s*=\s*True\b/.test(callArgs)) {
+      return 'DomainCraft INV-DC-09 violation: torch.load() without weights_only=True — use safetensors/ONNX or pass weights_only=True';
+    }
+  }
+
+  // Packaging or referencing .pkl / .joblib / .pt / .pth model artifacts in manifests, Dockerfiles, or code
+  if (
+    /(?:["'][^"'\s]+\.(?:pkl|pickle|joblib|pt|pth)["']|\b(?:model|weight|weights|checkpoint|artifact|weights_path|model_path|format)\b[^\n]{0,40}\.(?:pkl|pickle|joblib|pt|pth)\b|(?:COPY|ADD)\s+[^\n]*\.(?:pkl|pickle|joblib|pt|pth)\b)/i.test(s)
+  ) {
+    return 'DomainCraft INV-DC-09 violation: unsafe executable weight format (.pkl/.joblib/.pt) referenced — use safetensors, GGUF, ONNX, or JSON';
+  }
+
+  return null;
+}
+
+function collectNumericFieldValues(obj, keyNames, out = []) {
+  if (!obj || typeof obj !== 'object') return out;
+  if (Array.isArray(obj)) {
+    for (const item of obj) collectNumericFieldValues(item, keyNames, out);
+    return out;
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    const lk = k.toLowerCase();
+    if (keyNames.has(lk)) {
+      const n = Number(v);
+      if (Number.isFinite(n)) out.push({ key: k, value: n });
+    }
+    if (v && typeof v === 'object') {
+      collectNumericFieldValues(v, keyNames, out);
+    }
+  }
+  return out;
+}
+
+// 6. DomainCraft FinOps & Zero-Noise CLI Ceiling Scanner (INV-DC-05 + §3)
+function findDomainCraftFinOpsViolation(text, filePath = '', ceilings = DEFAULT_DOMAINCRAFT_CEILINGS) {
+  const s = String(text || '');
+  const fp = String(filePath || '').toLowerCase();
+  const caps = {
+    maxToolStdoutTokens:
+      Number.isFinite(Number(ceilings && ceilings.maxToolStdoutTokens)) && Number(ceilings.maxToolStdoutTokens) > 0
+        ? Number(ceilings.maxToolStdoutTokens)
+        : DEFAULT_DOMAINCRAFT_CEILINGS.maxToolStdoutTokens,
+    maxDiskGb:
+      Number.isFinite(Number(ceilings && ceilings.maxDiskGb)) && Number(ceilings.maxDiskGb) > 0
+        ? Number(ceilings.maxDiskGb)
+        : DEFAULT_DOMAINCRAFT_CEILINGS.maxDiskGb,
+    maxTrainingBudgetUsd:
+      Number.isFinite(Number(ceilings && ceilings.maxTrainingBudgetUsd)) && Number(ceilings.maxTrainingBudgetUsd) > 0
+        ? Number(ceilings.maxTrainingBudgetUsd)
+        : DEFAULT_DOMAINCRAFT_CEILINGS.maxTrainingBudgetUsd,
+    maxConcurrentTrainJobs:
+      Number.isFinite(Number(ceilings && ceilings.maxConcurrentTrainJobs)) && Number(ceilings.maxConcurrentTrainJobs) > 0
+        ? Number(ceilings.maxConcurrentTrainJobs)
+        : DEFAULT_DOMAINCRAFT_CEILINGS.maxConcurrentTrainJobs,
+  };
+
+  if (!s) return null;
+
+  let parsed = null;
+  if (/^\s*[\[{]/.test(s)) {
+    try {
+      parsed = JSON.parse(s);
+    } catch {
+      parsed = null;
+    }
+  }
+
+  // A. max_stdout_tokens / maxStdoutTokens (Zero-Noise CLI Law)
+  if (parsed && typeof parsed === 'object') {
+    const stdoutVals = collectNumericFieldValues(parsed, new Set(['max_stdout_tokens', 'maxstdouttokens']));
+    for (const item of stdoutVals) {
+      if (item.value > caps.maxToolStdoutTokens) {
+        return `DomainCraft Zero-Noise CLI violation: ${item.key}=${item.value} exceeds maxToolStdoutTokens ceiling (${caps.maxToolStdoutTokens})`;
+      }
+    }
+    if (/(?:^|\/)tool-manifest\.json$/.test(fp) && stdoutVals.length === 0) {
+      return `DomainCraft Zero-Noise CLI violation: tool-manifest.json must declare max_stdout_tokens <= ${caps.maxToolStdoutTokens}`;
+    }
+
+    // B. Disk ceiling (maxDiskGb)
+    const diskVals = collectNumericFieldValues(
+      parsed,
+      new Set(['max_disk_gb', 'maxdiskgb', 'disk_gb', 'diskgb', 'storage_gb', 'volume_size_gb'])
+    );
+    for (const item of diskVals) {
+      if (item.value > caps.maxDiskGb) {
+        return `DomainCraft INV-DC-05 FinOps violation: ${item.key}=${item.value}GB exceeds maxDiskGb ceiling (${caps.maxDiskGb}GB)`;
+      }
+    }
+
+    // C. Training budget ceiling (maxTrainingBudgetUsd)
+    const budgetVals = collectNumericFieldValues(
+      parsed,
+      new Set(['max_training_budget_usd', 'maxtrainingbudgetusd', 'training_budget_usd', 'trainingbudgetusd'])
+    );
+    for (const item of budgetVals) {
+      if (item.value > caps.maxTrainingBudgetUsd) {
+        return `DomainCraft INV-DC-05 FinOps violation: ${item.key}=$${item.value} exceeds maxTrainingBudgetUsd ceiling ($${caps.maxTrainingBudgetUsd})`;
+      }
+    }
+
+    // D. Concurrent training jobs ceiling (maxConcurrentTrainJobs)
+    const jobVals = collectNumericFieldValues(
+      parsed,
+      new Set(['max_concurrent_train_jobs', 'maxconcurrenttrainjobs', 'concurrent_train_jobs', 'concurrenttrainjobs', 'parallel_train_jobs'])
+    );
+    for (const item of jobVals) {
+      if (item.value > caps.maxConcurrentTrainJobs) {
+        return `DomainCraft INV-DC-05 FinOps violation: ${item.key}=${item.value} exceeds maxConcurrentTrainJobs ceiling (${caps.maxConcurrentTrainJobs})`;
+      }
+    }
+  }
+
+  // Regex fallback for YAML / HCL / Python / partial snippets
+  const regexChecks = [
+    {
+      re: /\b(max_stdout_tokens|maxStdoutTokens)\b\s*[:=]\s*(\d+(?:\.\d+)?)/gi,
+      limit: caps.maxToolStdoutTokens,
+      msg: (k, v, lim) => `DomainCraft Zero-Noise CLI violation: ${k}=${v} exceeds maxToolStdoutTokens ceiling (${lim})`,
+    },
+    {
+      re: /\b(max_disk_gb|maxDiskGb|disk_gb|diskGb|storage_gb|volume_size_gb)\b\s*[:=]\s*(\d+(?:\.\d+)?)/gi,
+      limit: caps.maxDiskGb,
+      msg: (k, v, lim) => `DomainCraft INV-DC-05 FinOps violation: ${k}=${v}GB exceeds maxDiskGb ceiling (${lim}GB)`,
+    },
+    {
+      re: /\b(max_training_budget_usd|maxTrainingBudgetUsd|training_budget_usd|trainingBudgetUsd)\b\s*[:=]\s*(\d+(?:\.\d+)?)/gi,
+      limit: caps.maxTrainingBudgetUsd,
+      msg: (k, v, lim) => `DomainCraft INV-DC-05 FinOps violation: ${k}=$${v} exceeds maxTrainingBudgetUsd ceiling ($${lim})`,
+    },
+    {
+      re: /\b(max_concurrent_train_jobs|maxConcurrentTrainJobs|concurrent_train_jobs|concurrentTrainJobs|parallel_train_jobs)\b\s*[:=]\s*(\d+(?:\.\d+)?)/gi,
+      limit: caps.maxConcurrentTrainJobs,
+      msg: (k, v, lim) => `DomainCraft INV-DC-05 FinOps violation: ${k}=${v} exceeds maxConcurrentTrainJobs ceiling (${lim})`,
+    },
+  ];
+
+  for (const chk of regexChecks) {
+    let m;
+    while ((m = chk.re.exec(s)) !== null) {
+      const val = Number(m[2]);
+      if (Number.isFinite(val) && val > chk.limit) {
+        return chk.msg(m[1], val, chk.limit);
+      }
+    }
+  }
+
+  // E. Uncapped high-cost GPU clusters (p4d / p5 / a100 / h100) lacking explicit budget or replica caps
+  const gpuMatch = /\b(?:ml\.)?(?:p4de?|p5e?)\.[a-z0-9]+|\b(?:nvidia-(?:tesla-)?)?(?:a100|h100|h200)\b|\bStandard_ND96[a-z0-9_]*\b/i.exec(s);
+  if (gpuMatch) {
+    const hasExplicitCap =
+      /\b(?:max_size|maxReplicas|max_replicas|max_instances|max_nodes|max_count|finopsCapUsd|maxTrainingBudgetUsd|training_budget_usd|budget_cap_usd|budget_limit|max_budget_usd|finops_cap)\b/i.test(s);
+    if (!hasExplicitCap) {
+      return `DomainCraft INV-DC-05 FinOps violation: uncapped GPU cluster (${gpuMatch[0]}) lacks explicit budget or replica/instance cap`;
+    }
+  }
+
+  return null;
+}
+
+// 7. DomainCraft Sovereign Chain & Weight Taint Inheritance Scanner (INV-DC-10 & INV-DC-11)
+function findSovereignChainViolation(text, posture = 'commercial') {
+  const normPosture = normalizeEnclavePosture(posture) || 'commercial';
+  if (normPosture === 'commercial') return null;
+
+  const s = String(text || '');
+  if (!s) return null;
+
+  // INV-DC-11: Commercial/public fallback LLM endpoints inside regulated enclaves
+  const commercialEndpoints = [
+    /\bapi\.openai\.com\b/i,
+    /\bapi\.anthropic\.com\b/i,
+    /\bgenerativelanguage\.googleapis\.com\b/i,
+    /\bapi\.x\.ai\b/i,
+    /\bapi\.cohere\.(?:ai|com)\b/i,
+    /\bapi\.mistral\.ai\b/i,
+    /\bopenrouter\.ai\b/i,
+    /\bapi\.groq\.com\b/i,
+    /\bapi\.together\.xyz\b/i,
+    /\bapi\.fireworks\.ai\b/i,
+    /\bapi\.deepseek\.com\b/i,
+  ];
+
+  for (const re of commercialEndpoints) {
+    const m = re.exec(s);
+    if (m) {
+      return `DomainCraft INV-DC-11 Sovereign Chain violation: commercial endpoint "${m[0]}" is forbidden inside regulated ${normPosture.toUpperCase()} enclave`;
+    }
+  }
+
+  // INV-DC-10: Weight Taint Inheritance — exporting CUI/PHI/PCI-tainted weights/datasets outside enclave
+  if (
+    /\b(?:export_outside_enclave|allow_external_export|allowExternalExport|taint_export|upload_to_public_hub)\s*[:=]\s*true\b/i.test(s)
+  ) {
+    return `DomainCraft INV-DC-10 Weight Taint violation: external export enabled inside regulated ${normPosture.toUpperCase()} enclave`;
+  }
+
+  if (
+    /\b(?:push_to_hub|hf_hub_upload|huggingface\.co\/(?:api|models|datasets)|wandb\.ai)\b/i.test(s) &&
+    /\b(?:weight|weights|model|adapter|lora|dataset|checkpoint|cui|phi|pci|tainted|enclave|train)\b/i.test(s)
+  ) {
+    return `DomainCraft INV-DC-10 Weight Taint violation: pushing regulated ${normPosture.toUpperCase()} weights/datasets to external public hub is forbidden`;
+  }
+
+  if (
+    /\b(?:s3:\/\/public-|gs:\/\/public-|aws\s+s3\s+(?:cp|sync)\b[^\n]*(?:us-east-1|us-west-2|public-))\b/i.test(s)
+  ) {
+    return `DomainCraft INV-DC-10 Weight Taint violation: exporting artifacts to public/commercial bucket from regulated ${normPosture.toUpperCase()} enclave is forbidden`;
+  }
+
+  return null;
+}
+
+module.exports = {
+  ENCLAVE_POSTURES,
+  DEFAULT_DOMAINCRAFT_CEILINGS,
+  ENCLAVE_TARGET_RULES,
+  normalizeEnclavePosture,
+  validateDeployTargetForEnclave,
+  extractDeployTargets,
+  findIamWildcard,
+  findClickOpsCommand,
+  findUnboundedFinOps,
+  findRegulatedDataLeak,
+  findUnsafeWeightFormat,
+  findDomainCraftFinOpsViolation,
+  findSovereignChainViolation,
+};
