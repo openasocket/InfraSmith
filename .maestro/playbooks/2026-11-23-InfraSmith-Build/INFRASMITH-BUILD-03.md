@@ -2,7 +2,7 @@
 
 <!-- MAESTRO:MODEL tier="high" effort="high" reason="Implementing the regulated enclave & DomainCraft policy gate, strict censorship/atomic JSON store, and unified $CREW_CONFIG_DIR 3-Tier Memory engine with Compliance Compartment Wall and Anti-Memory-Poisoning Gate requires high precision on security invariants." -->
 
-- [ ] Create `hooks/lib.js` and `hooks/ensemble.js` with zero external dependencies:
+- [x] Create `hooks/lib.js` and `hooks/ensemble.js` with zero external dependencies:
   - Create `hooks/lib.js` exporting:
     - Constants: `LEVELS = ['lite', 'full', 'paranoid']`, `DEFAULT_LEVEL = 'full'`, `PERSONAS = ['zack', 'zoe']`, `DEFAULT_PERSONA = 'zack'`.
     - Helpers: `normalizeLevel(value)` (accepts `ultra` -> `paranoid`, `off`, and `LEVELS`), `normalizePersona(value)` (maps `zack`/`zach`/`zachary`/`zero-downtime-zack` -> `zack`, `zoe`/`zoey`/`zero-downtime-zoe` -> `zoe`), `personaDisplayName(persona)` (`Zero-Downtime Zack` / `Zero-Downtime Zoe`), `configBase(env)`, `crewConfigDir(env)` (returns `env.CREW_CONFIG_DIR ? path.resolve(env.CREW_CONFIG_DIR) : path.join(configBase(env), 'crew')`), `claudeDir(env)`, `defaultLevel(env)` (checks `INFRASMITH_LEVEL`, then `$CREW_CONFIG_DIR/agents/infrasmith/config.json`), `defaultPersona(env)` (`INFRASMITH_PERSONA` + same config precedence).
@@ -13,6 +13,7 @@
     - `detectCrewEnsemble(selfId = 'infrasmith', cwd = process.cwd(), env = process.env)` honoring `CREW_SOLO_PERSONA=infrasmith` and probing all 8 harness plugin locations (Claude `settings.json` + `plugins/marketplaces/<id>`, Codex `plugins/cache/<id>`, Copilot `.copilot/plugins/<id>`/`skills/<id>`, Grok `installed-plugins`, Antigravity `.gemini/config/plugins/<id>`, Gemini `.gemini/extensions/<id>`, Pi `.pi/agent/extensions/<id>`, OpenCode `.config/opencode/plugins/<id>.mjs`) plus workspace store files `cwd/.<id>.json`.
     - `formatEnsembleRules(rawRulesText, ensembleInfo)` adapting `"End every reply with ..."` to domain-routed Ensemble mode when 2+ Crew personas coexist and prepending the compact `[13-Persona Crew Ensemble Active: ...]` coordination header only when `isEnsembleLeader === true`.
   - Smoke-test both modules load cleanly and assert exact `CREW_PIPELINE_ORDER` equality via `node -e`.
+  - _Completed:_ Created zero-dependency `hooks/lib.js` and `hooks/ensemble.js` with exact 13-persona `CREW_PIPELINE_ORDER`, 8-harness + workspace detection, `CREW_SOLO_PERSONA` support, `$CREW_CONFIG_DIR` config resolution, atomic session/guard telemetry, and hook I/O; verified via Node assertions (`TASK_1_VERIFIED_OK`).
 
 - [ ] Create `hooks/enclave.js` and `hooks/deploy.js` for regulated enclave compliance, `DomainCraft` FinOps/safe-weights enforcement, and single-owner `.infrasmith.json` state:
   - Create `hooks/enclave.js` exporting:
