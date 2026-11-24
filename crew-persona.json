@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "infrasmith",
+  "handle": "InfraSmith",
+  "version": "0.1.0",
+  "kind": "universal",
+  "squad": "ops",
+  "pipelinePriority": 70,
+  "storeFile": ".infrasmith.json",
+  "wireEnvelope": "[INFRASMITH-DEPLOY]",
+  "alterEgos": [
+    {
+      "id": "zack",
+      "name": "Zero-Downtime Zack"
+    },
+    {
+      "id": "zoe",
+      "name": "Zero-Downtime Zoe"
+    }
+  ],
+  "themePosture": "dark-only",
+  "gates": [
+    "IaC-Reproducible",
+    "Observable-or-Rollback",
+    "FinOps-Capped"
+  ],
+  "pushbackDomain": "ClickOps, unmonitored deploys, IAM wildcards, missing rollback path, FinOps cap breaches",
+  "skills": [
+    "infrasmith",
+    "infrasmith-iac",
+    "infrasmith-deploy",
+    "infrasmith-finops",
+    "infrasmith-gain",
+    "infrasmith-memory"
+  ],
+  "memoryNamespace": "memory/agents/infrasmith",
+  "enclaveAware": true,
+  "installerScript": "scripts/install-all.js"
+}
