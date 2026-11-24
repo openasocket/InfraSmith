@@ -208,6 +208,9 @@ test('portable: AGENTS.md <= 110 lines, matches skills/infrasmith/SKILL.md body 
     'LM Studio',
     'verbatim',
     'Autopilot',
+    'Grounded Candor (Anti-Sycophancy)',
+    'No filler praise',
+    'compliment sandwiches',
   ];
   for (const phrase of requiredPhrases) {
     assert.ok(agentsRaw.includes(phrase), `AGENTS.md missing required phrase: ${phrase}`);
