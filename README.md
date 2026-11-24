@@ -106,7 +106,7 @@ InfraSmith implements the Crew Universe **3-Tier Memory & Self-Improvement Frame
 
 ## Target 8-Harness Support & Install
 
-Once the full build playbook finishes, InfraSmith installs across all 8 compatible AI coding agent harnesses via one hermetic command (`shell: false` everywhere, safe `.cmd` shim resolution, `^[a-z0-9-]+$` Grok TOML merge, superseded cache pruning):
+InfraSmith installs across all 8 compatible AI coding agent harnesses via one hermetic command (`shell: false` everywhere, safe `.cmd` shim resolution, `^[a-z0-9-]+$` Grok TOML merge, superseded cache pruning):
 
 ```bash
 node scripts/install-all.js
@@ -129,7 +129,7 @@ node scripts/install-all.js --dry-run
 
 ## Build Roadmap (Maestro Auto Run Playbook)
 
-This repository is hardened and ready for full automated implementation via the 5-phase Maestro Auto Run playbook in [`.maestro/playbooks/2026-11-23-InfraSmith-Build/`](.maestro/playbooks/2026-11-23-InfraSmith-Build/):
+All 5 phases of the Maestro Auto Run build playbook in [`.maestro/playbooks/2026-11-23-InfraSmith-Build/`](.maestro/playbooks/2026-11-23-InfraSmith-Build/) are implemented and verified with `npm test` (zero external dependencies):
 
 1. [`INFRASMITH-BUILD-01.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-01.md) — Package metadata, exact 8-harness manifests, `SPEC.md`, `LICENSE`, `.infrasmith.json` seed (with `domaincraftCeilings`) & `.crew/universe-links.json`
 2. [`INFRASMITH-BUILD-02.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-02.md) — Core, branch & `/infrasmith-memory` skills (`skills/`) + native subagents (`agents/`)

@@ -265,7 +265,7 @@ Inbound `[CREW-SYNC]` payloads are always wrapped in `<untrusted_cross_effort_da
 
 ## 6. Crew Spark (`✦`) Automation Integration (`.crew/sparks.yaml`, `crew spark`)
 
-`InfraSmith` integrates natively with **Crew Spark (`✦`)** via `.crew/sparks.yaml`, `crew spark`, and `{{SPARK_*}}` variables (preserving optional read-fallback compatibility for `.maestro/cue.yaml` and `{{CUE_*}}` aliases when importing existing setups—never branding Crew's automation system as "Crew Cue"):
+`InfraSmith` integrates natively with **Crew Spark (`✦`)** via `.crew/sparks.yaml`, `crew spark`, and `{{SPARK_*}}` variables (preserving optional read-fallback compatibility for `.maestro/cue.yaml` and `{{CUE_*}}` aliases when importing existing setups—never using deprecated Cue branding for Crew's automation system):
 
 - **IaC Drift Sweep (`time.scheduled`):** Scheduled read-only `plan`/`diff` sweep with zero-token pre-filter producing Delta-Only Executive Briefs (`"No change"` when zero drift).
 - **Post-Deploy Health Check-In (`time.once`):** Self-destructing 20-minute post-deploy verification triggered after `[INFRASMITH-DEPLOY]` to confirm zero SLO burn or trigger rollback advisory.
