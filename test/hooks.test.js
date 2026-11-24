@@ -437,13 +437,19 @@ test('guard: blocks IAM wildcards and ClickOps commands; allows declarative plan
       })
     );
 
-    // ClickOps commands blocked
+    // ClickOps commands blocked (including Hard Human Gate destructive bypasses)
     for (const cmd of [
       'terraform apply -auto-approve',
       'tofu destroy -auto-approve',
       'kubectl edit deployment api-gateway -n prod',
       'kubectl delete namespace production',
+      'kubectl delete pod api-0 -n prod --force --grace-period=0',
       'aws secretsmanager delete-secret --secret-id prod --force-delete-without-recovery',
+      'pulumi destroy --yes',
+      'cdk destroy --force',
+      'npx prisma migrate reset --force',
+      'npx prisma db push --force-reset',
+      'bundle exec rails db:drop',
     ]) {
       const r = guard.check('Bash', { command: cmd }, 'full', { cwd: sb.workDir, env: sb.env });
       assert.ok(r, `expected ClickOps blocked: ${cmd}`);
@@ -1047,6 +1053,86 @@ test('install-all: syncAllHarnesses prunes superseded Claude, Codex, and Grok ca
     assert.equal(Object.keys(grokReg.repos).filter((k) => k.startsWith('infrasmith-')).length, 1);
     const grokToml = fs.readFileSync(path.join(sb.homeDir, '.grok', 'config.toml'), 'utf8');
     assert.ok(grokToml.includes('enabled = ["rainmaker", "infrasmith"]'));
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('ops-upgrade: cost-shaped ops tiering, worktree port/DB/tmp isolation, and verbatim plan/rollback proof checks', () => {
+  const sb = makeSandbox('infrasmith-ops-upgrade-');
+  try {
+    // 1. Cost-Shaped Ops Tiering (routine checks -> CLI / $0 local LLMs; complex IaC/architecture -> frontier)
+    const diskTier = enclave.classifyOpsTaskTier('check disk usage and RAM saturation via df -h and free -m');
+    assert.equal(diskTier.tier, 'opsChecksAndTriage');
+    assert.equal(diskTier.runtime, 'deterministic-cli');
+    assert.equal(diskTier.useFrontier, false);
+
+    const logTriageTier = enclave.classifyOpsTaskTier('log triage and anomaly summary from container status');
+    assert.equal(logTriageTier.tier, 'opsChecksAndTriage');
+    assert.equal(logTriageTier.runtime, 'local-llm');
+    assert.equal(logTriageTier.useFrontier, false);
+    assert.ok(logTriageTier.providers.includes('ollama'));
+    assert.ok(logTriageTier.providers.includes('lm-studio'));
+
+    const iacArchTier = enclave.classifyOpsTaskTier('design multi-region Terraform architecture and CMMC IAM policy');
+    assert.equal(iacArchTier.tier, 'leadSpec');
+    assert.equal(iacArchTier.runtime, 'frontier');
+    assert.equal(iacArchTier.useFrontier, true);
+
+    // 2. Worktree Port/DB/Tmp Isolation (CREW_PORT_BASE, CREW_DB_PATH, CREW_TMP_DIR)
+    const missingAll = enclave.inspectWorktreeIsolation({});
+    assert.equal(missingAll.isolated, false);
+    assert.equal(missingAll.configuredCount, 0);
+    assert.deepEqual(missingAll.missing, ['CREW_PORT_BASE', 'CREW_DB_PATH', 'CREW_TMP_DIR']);
+
+    const badPort = enclave.inspectWorktreeIsolation({
+      CREW_PORT_BASE: '80',
+      CREW_DB_PATH: path.join(sb.dir, 'wt.db'),
+      CREW_TMP_DIR: path.join(sb.dir, 'wt-tmp'),
+    });
+    assert.equal(badPort.isolated, false);
+    assert.deepEqual(badPort.invalid, ['CREW_PORT_BASE']);
+
+    const wtEnv = {
+      ...sb.env,
+      CREW_PORT_BASE: '15020',
+      CREW_DB_PATH: path.join(sb.dir, 'wt1.sqlite'),
+      CREW_TMP_DIR: path.join(sb.dir, 'wt1-tmp'),
+    };
+    const isolated = enclave.inspectWorktreeIsolation(wtEnv);
+    assert.equal(isolated.isolated, true);
+    assert.equal(isolated.portBase, 15020);
+    assert.equal(isolated.dbBound, true);
+    assert.equal(isolated.tmpBound, true);
+
+    // hooks/lib.js stateDir honors CREW_TMP_DIR when INFRASMITH_STATE_DIR is not set
+    assert.ok(lib.stateDir(wtEnv).startsWith(path.resolve(wtEnv.CREW_TMP_DIR)));
+
+    // formatInfrasmithContext surfaces censored worktree isolation status without leaking raw paths
+    const wtDigest = deploy.formatInfrasmithContext(sb.workDir, wtEnv);
+    assert.match(wtDigest, /Worktree: port_base=15020 db=bound tmp=bound/);
+    assert.equal(wtDigest.includes(wtEnv.CREW_DB_PATH), false);
+    assert.equal(wtDigest.includes(wtEnv.CREW_TMP_DIR), false);
+
+    // Empty env emits no extra worktree line (preserves solo session-start budget)
+    const cleanDigest = deploy.formatInfrasmithContext(sb.workDir, sb.env);
+    assert.equal(cleanDigest.includes('Worktree:'), false);
+
+    // 3. Verbatim Plan / Diff / Healthcheck / Rollback Output Proof
+    assert.equal(enclave.hasVerbatimCommandProof('All tests and terraform plan passed cleanly.'), false);
+    assert.equal(enclave.hasVerbatimCommandProof('Rollback looks good and probes are healthy.'), false);
+    assert.equal(
+      enclave.hasVerbatimCommandProof(
+        '```text\n$ terraform plan -no-color\nPlan: 1 to add, 0 to change, 0 to destroy.\nexit code: 0\n```'
+      ),
+      true
+    );
+    assert.equal(
+      enclave.hasVerbatimCommandProof(
+        '```text\n$ curl -i http://127.0.0.1:15020/healthz\nHTTP/1.1 200 OK\nexit code: 0\n```'
+      ),
+      true
+    );
   } finally {
     sb.cleanup();
   }

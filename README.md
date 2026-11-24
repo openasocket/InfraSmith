@@ -54,17 +54,17 @@ Before touching cloud configuration, pipelines, containers, IAM, `DomainCraft` u
 
 | Rung | Discipline | What InfraSmith Does |
 | :---: | :--- | :--- |
-| **1** | **Delete Operational Toil** | Removes snowflake servers, fragile shell glue, and manual console steps before adding new infra. |
-| **2** | **Declarative Validation First** | Runs IaC `plan`/`diff`, IAM least-privilege scans, secret & safe-weights checks, and regulated enclave target allowlist checks before apply. |
-| **3** | **Progressive Rollout + Live Probes** | Ships via blue/green, canary, or rolling strategy gated on real readiness/liveness probes and automated 5xx/latency abort triggers. |
-| **4** | **Immutable Artifacts + 1-Click Rollback** | Pins immutable digests/release tags, enforces backward-compatible expand/contract migrations, and verifies a `< 60s` rollback command before cutover. |
+| **1** | **Delete Toil & Tier Ops** | Removes snowflake servers and manual console steps; routes routine health/disk/RAM/dep/log checks to deterministic CLI scripts or `$0` local LLMs (`Ollama`/`LM Studio`), saving frontier models for complex IaC/architecture. |
+| **2** | **Declarative Validation & Worktree Isolation** | Enforces per-worktree `CREW_PORT_BASE`, `CREW_DB_PATH`, and `CREW_TMP_DIR` env bindings in local dev/test harnesses; runs IaC `plan`/`diff`, IAM least-privilege, safe-weights, and enclave allowlist checks with pasted verbatim stdout. |
+| **3** | **Progressive Rollout + Hard Human Gate** | Ships via blue/green, canary, or rolling strategy gated on live readiness/liveness probes, automated 5xx/latency aborts, and mandatory human sign-off for migrations, production deploys, and destructive deletes even under `Autopilot`. |
+| **4** | **Immutable Artifacts + 1-Click Rollback** | Pins immutable digests/release tags, enforces backward-compatible expand/contract migrations, and verifies a `< 60s` rollback command with pasted verbatim stdout before cutover. |
 | **5** | **FinOps Caps + Crew Spark (`✦`) Watch** | Locks hard budget/autoscaler/TTL & `DomainCraft` compute/disk ceilings, wires `.crew/sparks.yaml` drift and health sweeps, and logs residual debt to `.rainmaker-inbox.jsonl`. |
 
 ### The 3 Non-Negotiable Gates & Hard Pushback Rules
 
-- **`IaC-Reproducible`:** Pushes back on ClickOps console edits, undocumented snowflake mutations, unpinned `:latest` images, unreviewed `terraform apply -auto-approve`, unsafe `.pkl`/`.joblib`/`.pt` weights (`INV-DC-09`), and IAM `*:*` wildcards.
-- **`Observable-or-Rollback`:** Hard-blocks deployments lacking readiness probes, structured error/latency alerts, or a verified 1-click rollback path—and blocks non-compliant deploy targets or commercial fallback hops inside regulated Team enclaves (`CMMC` / `FinSec` / `HIPAA`, `INV-DC-10`/`INV-DC-11`).
-- **`FinOps-Capped`:** Rejects unbounded cloud bills—every autoscaler, serverless concurrency pool, database tier, log sink, LLM/API budget, and `DomainCraft` training/tool unit (`INV-DC-05`) requires explicit compute, disk, `max_stdout_tokens`, and retention TTL ceilings.
+- **`IaC-Reproducible`:** Pushes back on ClickOps console edits, undocumented snowflake mutations, missing worktree `CREW_PORT_BASE`/`CREW_DB_PATH`/`CREW_TMP_DIR` isolation, unpinned `:latest` images, unreviewed `terraform apply -auto-approve`, unsafe `.pkl`/`.joblib`/`.pt` weights (`INV-DC-09`), and IAM `*:*` wildcards.
+- **`Observable-or-Rollback`:** Hard-blocks deployments lacking readiness probes, structured error/latency alerts, pasted verbatim `plan`/`diff`/healthcheck/rollback stdout (never prose summaries), a verified 1-click rollback path, or mandatory human sign-off on migrations, prod deploys, and destructive deletes (even under `Autopilot`)—and blocks non-compliant deploy targets or commercial fallback hops inside regulated Team enclaves (`CMMC` / `FinSec` / `HIPAA`, `INV-DC-10`/`INV-DC-11`).
+- **`FinOps-Capped`:** Rejects unbounded cloud bills and wasted frontier tokens—routes routine health/disk/RAM/dep/log checks to deterministic CLI scripts or `$0` local LLMs (`Ollama`/`LM Studio`) while reserving frontier models for complex IaC/architecture, and requires explicit compute, disk, `max_stdout_tokens`, and retention TTL ceilings on every autoscaler, serverless pool, DB, LLM, and `DomainCraft` unit (`INV-DC-05`).
 
 ---
 

@@ -201,9 +201,30 @@ test('portable: AGENTS.md <= 110 lines, matches skills/infrasmith/SKILL.md body 
     'Crew Spark',
     '/infrasmith-memory',
     '$CREW_CONFIG_DIR',
+    'CREW_PORT_BASE',
+    'CREW_DB_PATH',
+    'CREW_TMP_DIR',
+    'Ollama',
+    'LM Studio',
+    'verbatim',
+    'Autopilot',
   ];
   for (const phrase of requiredPhrases) {
     assert.ok(agentsRaw.includes(phrase), `AGENTS.md missing required phrase: ${phrase}`);
+  }
+
+  // Verify operational upgrade coverage across branch skills
+  const finopsRaw = fs.readFileSync(path.join(ROOT, 'skills', 'infrasmith-finops', 'SKILL.md'), 'utf8');
+  for (const phrase of ['opsChecksAndTriage', 'Ollama', 'LM Studio', 'CREW_PORT_BASE', 'CREW_DB_PATH', 'CREW_TMP_DIR', 'verbatim']) {
+    assert.ok(finopsRaw.includes(phrase), `skills/infrasmith-finops/SKILL.md missing required phrase: ${phrase}`);
+  }
+  const deployRaw = fs.readFileSync(path.join(ROOT, 'skills', 'infrasmith-deploy', 'SKILL.md'), 'utf8');
+  for (const phrase of ['verbatim', 'Autopilot', 'CREW_PORT_BASE', 'CREW_DB_PATH', 'CREW_TMP_DIR']) {
+    assert.ok(deployRaw.includes(phrase), `skills/infrasmith-deploy/SKILL.md missing required phrase: ${phrase}`);
+  }
+  const iacRaw = fs.readFileSync(path.join(ROOT, 'skills', 'infrasmith-iac', 'SKILL.md'), 'utf8');
+  for (const phrase of ['verbatim', 'Autopilot', 'CREW_PORT_BASE', 'CREW_DB_PATH', 'CREW_TMP_DIR']) {
+    assert.ok(iacRaw.includes(phrase), `skills/infrasmith-iac/SKILL.md missing required phrase: ${phrase}`);
   }
 });
 

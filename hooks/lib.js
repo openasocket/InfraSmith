@@ -118,10 +118,12 @@ function atomicWriteFile(filePath, content, mode = 0o600) {
 }
 
 // One hashed file per session so parallel agents never clobber each other's active level.
+// Honors per-worktree CREW_TMP_DIR when INFRASMITH_STATE_DIR is not explicitly set.
 function stateDir(env = process.env) {
   const safeEnv = env || process.env;
   const uid = typeof process.getuid === 'function' ? process.getuid() : 'u';
-  return safeEnv.INFRASMITH_STATE_DIR || path.join(os.tmpdir(), `infrasmith-${uid}`);
+  const tmpBase = safeEnv.CREW_TMP_DIR ? path.resolve(safeEnv.CREW_TMP_DIR) : os.tmpdir();
+  return safeEnv.INFRASMITH_STATE_DIR || path.join(tmpBase, `infrasmith-${uid}`);
 }
 
 function statePath(sessionId, env = process.env) {

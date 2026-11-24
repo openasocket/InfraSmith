@@ -20,6 +20,7 @@ const {
 const {
   DEFAULT_DOMAINCRAFT_CEILINGS,
   normalizeEnclavePosture,
+  inspectWorktreeIsolation,
 } = require('./enclave');
 
 const INFRASMITH_STORE_FILE = '.infrasmith.json';
@@ -1188,6 +1189,14 @@ function formatInfrasmithContext(root = process.cwd(), env = process.env, opts =
   if (spark.found) {
     const subPreview = spark.subscriptions.slice(0, 4).join(',');
     lines.push(`Spark (${spark.source}): ${spark.count} subs${subPreview ? ` [${subPreview}]` : ''}`);
+  }
+  const wt = inspectWorktreeIsolation(env);
+  if (wt.configuredCount > 0) {
+    lines.push(
+      wt.isolated
+        ? `Worktree: port_base=${wt.portBase} db=bound tmp=bound`
+        : `Worktree: INCOMPLETE (missing=${wt.missing.join(',') || 'none'} invalid=${wt.invalid.join(',') || 'none'})`
+    );
   }
   if (vibes.present) {
     lines.push(`VIBES (.ai-audit/ read-only): incidents=${vibes.incidentCount} dsse=${vibes.dsseCount}`);
