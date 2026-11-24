@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/hero-dual-dark.png" width="760" alt="InfraSmith — Zero-Downtime Zack &amp; Zero-Downtime Zoe (Comic-Ink Die-Cut Portraits)">
+</p>
+
 <h1 align="center">InfraSmith — Zero-Downtime Zack / Zoe</h1>
 
 <p align="center">
