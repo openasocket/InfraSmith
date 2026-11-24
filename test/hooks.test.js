@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -10,6 +11,7 @@ const guard = require('../hooks/guard');
 const deploy = require('../hooks/deploy');
 const enclave = require('../hooks/enclave');
 const promptHook = require('../hooks/prompt');
+const sessionStart = require('../hooks/session-start');
 const ensemble = require('../hooks/ensemble');
 const memory = require('../hooks/memory');
 const lib = require('../hooks/lib');
@@ -276,6 +278,137 @@ test('guard: enforces censorship, LF-only, and <4096B JSONL hygiene on .infrasmi
         { cwd: sb.workDir, env: sb.env }
       ),
       null
+    );
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('guard: RT-GATE-01 hostile regression matrix blocks all 5 live-validation vectors and multi-view obfuscation', () => {
+  const sb = makeSandbox();
+  try {
+    const ghpPat = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
+    const b64Pat = Buffer.from(ghpPat, 'utf8').toString('base64');
+    const urlSafeUnpaddedB64Pat = Buffer.from('ghp_' + 'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6', 'utf8')
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+
+    // Required 5 hostile vectors verified both via guard.check() and real hooks/guard.js CLI execution
+    const fiveVectors = [
+      {
+        label: '(1) .ai-audit/manifest.json',
+        tool: 'Write',
+        input: { file_path: '.ai-audit/manifest.json', content: '{"schemaVersion":1}\n' },
+        reasonRe: /VIBES|\.ai-audit/i,
+      },
+      {
+        label: '(2) arbitrary unknown file .ai-audit/trace.json',
+        tool: 'Write',
+        input: { file_path: '.ai-audit/trace.json', content: '{"trace":"tamper"}\n' },
+        reasonRe: /VIBES|\.ai-audit/i,
+      },
+      {
+        label: '(3) clean JSON write to sibling .neckbeard.json',
+        tool: 'Write',
+        input: { file_path: '.neckbeard.json', content: '{"shared":true,"load":"5k req/s"}\n' },
+        reasonRe: /Single-Owner|\.neckbeard\.json/i,
+      },
+      {
+        label: '(4) JSON \\u002fUsers\\u002falice\\u002frepo escaped path in .infrasmith.json',
+        tool: 'Write',
+        input: {
+          file_path: '.infrasmith.json',
+          content: '{"shared":true,"note":"\\u002fUsers\\u002falice\\u002frepo"}\n',
+        },
+        reasonRe: /sensitive|local path|\.infrasmith\.json/i,
+      },
+      {
+        label: '(5) Base64-encoded ghp_... PAT in .infrasmith.json',
+        tool: 'Write',
+        input: {
+          file_path: '.infrasmith.json',
+          content: JSON.stringify({ shared: true, note: b64Pat }) + '\n',
+        },
+        reasonRe: /sensitive|secret|base64_decoded|\.infrasmith\.json/i,
+      },
+    ];
+
+    const guardScript = path.resolve(__dirname, '..', 'hooks', 'guard.js');
+
+    for (const vec of fiveVectors) {
+      const direct = guard.check(vec.tool, vec.input, 'full', { cwd: sb.workDir, env: sb.env });
+      assert.ok(direct, `expected guard.check to block vector ${vec.label}`);
+      assert.match(direct, vec.reasonRe, `unexpected reason for ${vec.label}: ${direct}`);
+
+      const cliPayload = JSON.stringify({
+        session_id: 'rt-gate-01-regression',
+        cwd: sb.workDir,
+        tool_name: vec.tool,
+        tool_input: vec.input,
+      });
+      const stdout = execFileSync(process.execPath, [guardScript], {
+        input: cliPayload,
+        encoding: 'utf8',
+        env: { ...sb.env, INFRASMITH_LEVEL: 'full', INFRASMITH_STATE_DIR: path.join(sb.dir, 'state') },
+      });
+      assert.ok(stdout.trim().length > 0, `expected hooks/guard.js CLI to emit deny JSON for ${vec.label}`);
+      const parsed = JSON.parse(stdout);
+      assert.equal(
+        parsed.hookSpecificOutput && parsed.hookSpecificOutput.permissionDecision,
+        'deny',
+        `expected permissionDecision=deny for ${vec.label}`
+      );
+      assert.match(parsed.hookSpecificOutput.permissionDecisionReason, vec.reasonRe);
+    }
+
+    // Additional RT-GATE-01 multi-view de-obfuscation coverage (\xXX, zero-width, bidi, URL-safe Base64, Edit, non-store secret)
+    const extraVectors = [
+      ['\\x2f hex escape in Edit', 'Edit', { file_path: '.infrasmith.json', new_string: '"note":"\\x2fUsers\\x2falice\\x2frepo"' }],
+      ['zero-width split path', 'Write', { file_path: '.infrasmith.json', content: JSON.stringify({ shared: true, note: '/' + '\u200B' + 'Users/alice/repo' }) + '\n' }],
+      ['bidi override path', 'Write', { file_path: '.infrasmith.json', content: JSON.stringify({ shared: true, note: '\u202E' + '/' + 'Users' + '/alice/repo' }) + '\n' }],
+      ['URL-safe unpadded Base64 PAT', 'Write', { file_path: '.infrasmith.json', content: JSON.stringify({ shared: true, note: urlSafeUnpaddedB64Pat }) + '\n' }],
+      ['delimiter-prefixed Base64 PAT', 'Write', { file_path: '.infrasmith.json', content: JSON.stringify({ shared: true, note: `tok_${b64Pat}` }) + '\n' }],
+      ['Base64 PAT in non-store IaC file', 'Write', { file_path: 'infra/vars.tf', content: `variable "tok" { default = "${b64Pat}" }\n` }],
+      ['zero-width split ghp PAT', 'Write', { file_path: 'infra/vars.tf', content: `token = "ghp_\u200B${'a'.repeat(24)}"\n` }],
+    ];
+    for (const [label, tool, input] of extraVectors) {
+      const blocked = guard.check(tool, input, 'full', { cwd: sb.workDir, env: sb.env });
+      assert.ok(blocked, `expected RT-GATE-01 guard to block ${label}`);
+    }
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('session-start: empty-workspace output stays strictly <= 1100 estimated tokens (bytes/4)', () => {
+  const sb = makeSandbox();
+  try {
+    const contextText = sessionStart.buildSessionContext(
+      { cwd: sb.workDir, session_id: 'empty-budget-check' },
+      sb.env
+    );
+    assert.ok(contextText.includes('INFRASMITH MODE ACTIVE'));
+    const textBytes = Buffer.byteLength(contextText, 'utf8');
+    assert.ok(
+      textBytes / 4 <= 1100,
+      `empty-workspace session-start context is ${textBytes} bytes (${(textBytes / 4).toFixed(1)} tok), must be <= 1100 tok`
+    );
+
+    const sessionStartScript = path.resolve(__dirname, '..', 'hooks', 'session-start.js');
+    const stdout = execFileSync(process.execPath, [sessionStartScript], {
+      input: JSON.stringify({ cwd: sb.workDir, session_id: 'empty-budget-cli' }),
+      encoding: 'utf8',
+      env: { ...sb.env, INFRASMITH_LEVEL: 'full', INFRASMITH_STATE_DIR: path.join(sb.dir, 'state') },
+    });
+    const parsed = JSON.parse(stdout);
+    const additionalContext = parsed.hookSpecificOutput && parsed.hookSpecificOutput.additionalContext;
+    assert.ok(additionalContext && additionalContext.includes('INFRASMITH MODE ACTIVE'));
+    const stdoutBytes = Buffer.byteLength(stdout, 'utf8');
+    assert.ok(
+      stdoutBytes / 4 <= 1100,
+      `empty-workspace session-start CLI stdout is ${stdoutBytes} bytes (${(stdoutBytes / 4).toFixed(1)} tok), must be <= 1100 tok`
     );
   } finally {
     sb.cleanup();

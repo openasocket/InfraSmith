@@ -333,7 +333,7 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
 
   return (
     `INFRASMITH MODE ACTIVE (${personaDisplayName(activePersona)}), level: ${activeLevel}. ` +
-    'Switch with /infrasmith, /zack, /zoe, /ops, $infrasmith, or @infrasmith, then lite, full, paranoid, or off.\n\n' +
+    'Switch: /infrasmith|/zack|/zoe|/ops [lite|full|paranoid|off].\n\n' +
     body.trim()
   );
 }
