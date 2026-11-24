@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "projectSlug": "infrasmith",
+  "teamGroup": "THE CREW",
+  "role": "ship-and-run-sre",
+  "canonicalAgentName": "InfraSmith-AntiGravity",
+  "harness": "antigravity",
+  "upstreamDeps": [
+    "crew-app",
+    "headhoncho",
+    "neckbeard",
+    "propellerhead",
+    "rainmaker"
+  ],
+  "downstreamSubscribers": [
+    "crew-app"
+  ],
+  "canonContracts": [
+    "crew-wire-protocol-v2",
+    "3-tier-memory-v1",
+    "crew-spark-v1",
+    "domaincraft-finops-v1",
+    "brand-typography-didot"
+  ]
+}

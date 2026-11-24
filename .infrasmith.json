@@ -1,0 +1,34 @@
+{
+  "shared": true,
+  "persona": "zack",
+  "themePosture": "dark-only",
+  "enclavePosture": "commercial",
+  "enclaveId": "commercial",
+  "allowedDeployTargets": ["local-sandbox"],
+  "finopsCapUsd": 250,
+  "domaincraftCeilings": {
+    "maxTrainingBudgetUsd": 50,
+    "maxDiskGb": 25,
+    "maxConcurrentTrainJobs": 1,
+    "maxToolStdoutTokens": 1024,
+    "requireSafeWeightsOnly": true
+  },
+  "sloTargets": {
+    "availabilityPct": 99.9,
+    "p95LatencyMs": 250,
+    "rollbackSloSeconds": 60
+  },
+  "pipelines": [],
+  "iamAudit": {
+    "wildcardsFound": 0,
+    "staticKeysFound": 0,
+    "clickopsDriftCount": 0
+  },
+  "memoryDigest": {
+    "enclaveId": "commercial",
+    "preferencesCount": 0,
+    "insightsCount": 0,
+    "learnedSkillsCount": 0,
+    "deadEndsCount": 0
+  }
+}
