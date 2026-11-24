@@ -13,6 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readInput, readLevel, recordGuardBlock, emitDeny } = require('./lib');
+const { getSiblingStoreFiles } = require('./ensemble');
 const {
   SIBLING_CREW_STORE_FILES,
   INFRASMITH_STORE_FILE,
@@ -75,19 +76,33 @@ const UNSAFE_SHELL = [
 
 const FILE_MUTATION_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
-// All 12 sibling Crew store files + shared .crew.json (read-only for InfraSmith)
-const PROTECTED_CREW_FILES = Object.freeze([
-  '.crew.json',
-  ...Object.values(SIBLING_CREW_STORE_FILES),
-]);
+// Dynamically collect .crew.json + all OTHER registered personas' storeFiles from
+// $CREW_CONFIG_DIR/registry/personas/*.json merged with the 13-persona built-in fallback.
+function getProtectedCrewFiles(env = process.env) {
+  const seen = new Set(['.crew.json']);
+  for (const store of Object.values(SIBLING_CREW_STORE_FILES)) {
+    if (store && store !== INFRASMITH_STORE_FILE) seen.add(store);
+  }
+  for (const store of getSiblingStoreFiles('infrasmith', env)) {
+    if (store && store !== INFRASMITH_STORE_FILE) seen.add(store);
+  }
+  return Array.from(seen);
+}
 
 function escapeRegex(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-const PROTECTED_CREW_PATTERN = PROTECTED_CREW_FILES.map(escapeRegex).join('|');
-const CREW_STORE_PATH_RE = new RegExp(`(?:^|\\/)(?:${PROTECTED_CREW_PATTERN})$`);
-const CREW_STORE_BASENAME_RE = new RegExp(`(?:${PROTECTED_CREW_PATTERN})`);
+function buildCrewStoreMatchers(env = process.env) {
+  const protectedFiles = getProtectedCrewFiles(env);
+  const pattern = protectedFiles.map(escapeRegex).join('|');
+  return {
+    protectedFiles,
+    pathRe: new RegExp(`(?:^|\\/)(?:${pattern})$`),
+    basenameRe: new RegExp(`(?:${pattern})`),
+    shellRe: buildShellMutateRegex(`(?:^|\\/|['"\\s=])(?:${pattern})(?=[\\s;&|'"\`)]|$)`),
+  };
+}
 
 const VIBES_PATH_RE = /(?:^|\/)\.ai-audit(?:\/|$)/;
 const GOLDEN_EVAL_PATH_RE = /(?:^|\/)evals\/golden(?:\/|$)/;
@@ -146,7 +161,6 @@ function buildShellMutateRegex(targetExpr) {
 }
 
 const VIBES_TAMPER_SHELL_RE = buildShellMutateRegex('(?:^|\\/|[\'"\\s=])\\.ai-audit(?:\\/|(?=[\\s;&|\'"`)]|$))');
-const CREW_STORE_SHELL_RE = buildShellMutateRegex(`(?:^|\\/|['"\\s=])(?:${PROTECTED_CREW_PATTERN})(?=[\\s;&|'"\`)]|$)`);
 const GOLDEN_EVAL_SHELL_RE = buildShellMutateRegex('(?:^|\\/|[\'"\\s=])evals\\/golden(?:\\/|(?=[\\s;&|\'"`)]|$))');
 const INFRASMITH_STORE_SHELL_RE = buildShellMutateRegex('(?:^|\\/|[\'"\\s=])\\.infrasmith\\.json(?=[\\s;&|\'"`)]|$)');
 const RAINMAKER_INBOX_SHELL_RE = buildShellMutateRegex('(?:^|\\/|[\'"\\s=])\\.rainmaker-inbox\\.jsonl(?=[\\s;&|\'"`)]|$)');
@@ -223,14 +237,15 @@ function findVibesTamper(tool, input) {
   return null;
 }
 
-function findCrewStoreTamper(tool, input) {
+function findCrewStoreTamper(tool, input, env = process.env) {
   const i = input || {};
+  const { pathRe, basenameRe, shellRe } = buildCrewStoreMatchers(env);
   if (tool === 'Bash') {
     const rawCmd = String(i.command || '');
     const normCmd = normalizeShellPaths(stripInvisibleChars(rawCmd));
-    const m = CREW_STORE_SHELL_RE.exec(normCmd);
+    const m = shellRe.exec(normCmd);
     if (m) {
-      const storeMatch = m[0].match(CREW_STORE_BASENAME_RE);
+      const storeMatch = m[0].match(basenameRe);
       return {
         store: storeMatch ? storeMatch[0] : 'sibling Crew store',
         where: 'this command',
@@ -243,7 +258,7 @@ function findCrewStoreTamper(tool, input) {
     const rawPath = extractFilePath(i);
     if (!rawPath) return null;
     const norm = normalizePosix(rawPath);
-    if (CREW_STORE_PATH_RE.test(norm)) {
+    if (pathRe.test(norm)) {
       return {
         store: path.posix.basename(norm),
         where: rawPath,
@@ -438,12 +453,12 @@ function check(tool, input, level, opts = {}) {
     );
   }
 
-  // 2a. 13-Persona Single-Owner Store Rule + .crew.json Write-Protection
-  const crewTamper = findCrewStoreTamper(tool, i);
+  // 2a. Dynamic Single-Owner Store Rule + .crew.json Write-Protection (13-Persona + Registry Peers)
+  const crewTamper = findCrewStoreTamper(tool, i, env);
   if (crewTamper) {
     return (
       `infrasmith blocked this ${tool} to ${crewTamper.store}: Single-Owner Store Rule violation (${crewTamper.where}, line ${crewTamper.line}). ` +
-      'InfraSmith (Zero-Downtime Zack/Zoe) is the sole writer of .infrasmith.json, treats .crew.json and all 12 sibling Crew stores as read-only, and may only append proposals to .rainmaker-inbox.jsonl.'
+      'InfraSmith (Zero-Downtime Zack/Zoe) is the sole writer of .infrasmith.json, treats .crew.json and all sibling Crew/DomainCraft persona stores as read-only, and may only append proposals to .rainmaker-inbox.jsonl.'
     );
   }
 
@@ -630,6 +645,7 @@ function classifyBlockKind(reason) {
 
 module.exports = {
   check,
+  getProtectedCrewFiles,
   findSecret,
   findVibesTamper,
   findCrewStoreTamper,

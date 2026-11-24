@@ -77,6 +77,7 @@ test('portable: complete required repository layout and valid vendored visual as
     'SPEC.md',
     'LICENSE',
     'package.json',
+    'crew-persona.json',
     'favicon.ico',
     '.infrasmith.json',
     'plugin.json',
