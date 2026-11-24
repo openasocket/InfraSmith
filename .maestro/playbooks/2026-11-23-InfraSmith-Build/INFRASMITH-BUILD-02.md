@@ -2,10 +2,11 @@
 
 <!-- MAESTRO:MODEL tier="medium" effort="medium" reason="Authoring structured Crew Persona skills and subagent definitions requires strong domain depth in SRE/IaC/FinOps/DomainCraft/enclaves and exact AGENTS.md parity." -->
 
-- [ ] Create `skills/infrasmith/SKILL.md` with exact `AGENTS.md` body parity:
+- [x] Create `skills/infrasmith/SKILL.md` with exact `AGENTS.md` body parity:
   - Add YAML frontmatter with `name: infrasmith` and a concise, trigger-rich `description` mentioning `Zero-Downtime Zack / Zoe`, CloudOps/DevOps/SRE, IaC reproducibility, zero-downtime deploys, 1-click rollback, observability, IAM hygiene, FinOps & `DomainCraft` compute/disk caps, regulated Team enclaves (`CMMC` / `FinSec` / `HIPAA`), Crew Spark (`✦`), `/infrasmith-memory`, and levels `lite`, `full` (default), `paranoid`, `off`.
   - Copy the body of `AGENTS.md` byte-for-byte after the closing `---` frontmatter delimiter so `skills/infrasmith/SKILL.md` body === `AGENTS.md` (`<= 110` lines) and contains zero harness-internal tokens (`CLAUDE_PLUGIN_ROOT`, `hookSpecificOutput`).
   - Run a Node one-liner asserting `AGENTS.md` is `<= 110` lines and `skills/infrasmith/SKILL.md` body after frontmatter strictly equals `AGENTS.md.trim()`.
+  - _Completed:_ Created `skills/infrasmith/SKILL.md` with trigger-rich YAML frontmatter (`name: infrasmith`) and exact byte-for-byte `AGENTS.md` body parity (`38 <= 110` lines); verified strict body equality and zero forbidden tokens or local paths (`TASK_1_VERIFIED_OK`).
 
 - [ ] Create the three operational branch skills under `skills/`:
   - `skills/infrasmith-iac/SKILL.md` (`name: infrasmith-iac`): Branch 1 — Declarative IaC, IAM & Safe-Weights Hygiene. Covers Terraform/OpenTofu/Pulumi/CDK/Helm/K8s/Dockerfile review, banning ClickOps drift, pinning provider/module/image digests (no `:latest`), blocking IAM `*:*` / wildcard admin permissions and static access keys, enforcing remote state locking, checking `.neckbeard.json` external/internal boundaries, and enforcing `DomainCraft` Safe Weights Only (`INV-DC-09`: allowing `safetensors`/`GGUF`/`ONNX`/JSON tree dumps and blocking `.pkl`/`.joblib`/`.pt` or unguarded `torch.load`/`pickle.load`). Ends with `[INFRASMITH-DEPLOY]` or `[CREW-PUSHBACK id=... from=infrasmith severity=critical|strategic|hard-block]`.
