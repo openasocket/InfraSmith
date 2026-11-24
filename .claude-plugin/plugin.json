@@ -1,0 +1,21 @@
+{
+  "name": "infrasmith",
+  "version": "0.1.0",
+  "description": "Every deployment should be reproducible from versioned IaC, observable with a verified 1-click rollback, hard-capped on cloud spend, and locked to compliant enclaves before a single packet shifts to production.",
+  "author": {
+    "name": "infrasmith contributors"
+  },
+  "keywords": [
+    "devops",
+    "sre",
+    "cloudops",
+    "iac",
+    "rollback",
+    "finops",
+    "observability",
+    "cmmc",
+    "domaincraft",
+    "vibes"
+  ],
+  "hooks": ["./hooks/claude-hooks.json"]
+}
