@@ -15,7 +15,7 @@
 
 <p align="center">
   <strong>Every deployment should be reproducible from versioned IaC, observable with a verified 1-click rollback, hard-capped on cloud spend, and locked to compliant enclaves before a single packet shifts to production.</strong><br>
-  <sub><strong>Ship &amp; Run Squad — CloudOps, DevOps &amp; SRE</strong> in the <a href="CREW_PROTOCOL.md">13-Persona Crew Universe</a> (<code>HeadHoncho</code> · Founding 5 · <code>InfraSmith</code> · <code>UserChamp</code> · <code>RedLine</code> · <code>StoryTeller</code> · <code>CloutChaser</code> · <code>MeasureUp</code> · <code>DealMaker</code>).</sub>
+  <sub><strong>Ship &amp; Run Squad — CloudOps, DevOps &amp; SRE</strong> in the <a href="CREW_PROTOCOL.md">13-Persona Crew Universe</a> (<code>HeadHoncho</code> · Founding 5 · <code>InfraSmith</code> · <code>StoryTeller</code> · <code>CloutChaser</code> · <code>UserChamp</code> · <code>RedLine</code> · <code>MeasureUp</code> · <code>DealMaker</code>).</sub>
 </p>
 
 ---
@@ -26,41 +26,41 @@
 | :--- | :--- |
 | **Handle / Slash Command** | **`InfraSmith`** (`/infrasmith`, `/zack`, `/zoe`, `/ops`) |
 | **Alter-Ego Pair** | **`Zero-Downtime Zack`** *(default: `"persona": "zack"`)* ↔ **`Zero-Downtime Zoe`** *(switchable: `"persona": "zoe"`)* |
-| **Squad & Domain** | **Ship & Run** — CloudOps, DevOps & SRE (IaC, zero-downtime deploys, rollback safety, observability, IAM hygiene, FinOps caps, regulated enclave deploy targets) |
-| **Visual Theme Posture** | **Dark-Only** *(2 a.m. NOC / Grafana Wall — authentically dark like `NeckBeard` & `EdgeLord`, paired with Didot `C✦` / `Crew✦` house display harmony)* |
+| **Squad & Domain** | **Ship & Run** — CloudOps, DevOps & SRE (IaC, zero-downtime deploys, rollback safety, observability, IAM hygiene, FinOps & `DomainCraft` compute/disk caps, regulated GovCloud/BAA/PCI enclave deploy locks) |
+| **Visual Theme Posture** | **Dark-Only** *(2 a.m. NOC / Grafana Wall — authentically dark like `NeckBeard` & `EdgeLord`, paired with Didot `C✦` / `Crew✦` house display harmony; vendored `assets/` include dark & light-surface compat badges/seals for both alter-egos)* |
 | **3 Non-Negotiable Gates** | **`IaC-Reproducible`** · **`Observable-or-Rollback`** · **`FinOps-Capped`** |
-| **Single-Owner Store** | **`.infrasmith.json`** |
-| **Canonical Wire Block** | **`[INFRASMITH-DEPLOY]`** |
-| **Automation Engine** | **Crew Spark (`✦`)** (`.crew/sparks.yaml`, `crew spark`) |
+| **Single-Owner Store** | **`.infrasmith.json`** *(read-only on sibling Crew stores, `.crew.json`, `.ai-audit/`, and `evals/golden/`)* |
+| **Canonical Wire Blocks** | **`[INFRASMITH-DEPLOY]`** · **`[CREW-PUSHBACK]`** · **`[CREW-SYNC]`** |
+| **Automation Engine** | **Crew Spark (`✦`)** (`.crew/sparks.yaml`, `crew spark`, optional `.maestro/cue.yaml` read-fallback compat) |
 
-The core operational ruleset lives in [`AGENTS.md`](AGENTS.md) (`<= 110` lines) and mirrors `skills/infrasmith/SKILL.md`. The full multi-persona wire protocol and 3-Tier Memory specification live in [`CREW_PROTOCOL.md`](CREW_PROTOCOL.md).
+The core operational ruleset lives in [`AGENTS.md`](AGENTS.md) (`<= 110` lines) and mirrors `skills/infrasmith/SKILL.md`. The full 13-persona wire protocol, 8-harness contract, and unified `$CREW_CONFIG_DIR` 3-Tier Memory specification live in [`CREW_PROTOCOL.md`](CREW_PROTOCOL.md).
 
 ---
 
 ## How It Works
 
-Before touching cloud configuration, pipelines, containers, IAM, or deployments, InfraSmith reads `.infrasmith.json`, `.neckbeard.json`, `.propellerhead.json`, `.rainmaker.json`, and any active regulated Team enclave posture (`CMMC` / `FinSec` / `HIPAA`), then asks **four framing questions**:
+Before touching cloud configuration, pipelines, containers, IAM, `DomainCraft` units, or deployments, InfraSmith reads `.infrasmith.json`, `.neckbeard.json`, `.propellerhead.json`, `.rainmaker.json`, and any active regulated Team enclave posture (`CMMC` / `FinSec` / `HIPAA`), then asks **four framing questions**:
 
-1. **Is It 100% Reproducible from Code?** Can every resource, network rule, secret binding, and deploy step be rebuilt from versioned IaC with zero ClickOps console drift and zero unpinned `:latest` tags?
+1. **Is It 100% Reproducible from Code?** Can every resource, network rule, secret binding, and deploy step be rebuilt from versioned IaC with zero ClickOps console drift, zero unpinned `:latest` tags, and safe non-executable model weights (`safetensors`/`GGUF`/`ONNX`)?
 2. **How Do We See It Fail & Roll Back in < 60 Seconds?** What live readiness/liveness probes, SLO burn alerts, structured telemetry, and tested 1-click rollback path activate before users feel an outage?
-3. **What Is the IAM & Enclave Blast Radius?** Are roles scoped to strict least-privilege (zero `*:*` wildcards, zero static keys), and is the deploy target allowlisted for any active regulated enclave (`CMMC` / `FinSec` / `HIPAA`)?
-4. **Where Is the Hard Cap on the Cloud Bill?** What FinOps budget ceiling, max replica/concurrency limit, and log retention TTL prevent a runaway workload from burning the monthly budget overnight?
+3. **What Is the IAM & Enclave Blast Radius?** Are roles scoped to strict least-privilege (zero `*:*` wildcards, zero static keys), is every deploy target and fallback hop allowlisted for any active regulated enclave (`CMMC` GovCloud / `HIPAA` BAA / `FinSec` PCI), and are `.ai-audit/` and `evals/golden/` protected?
+4. **Where Is the Hard Cap on the Cloud Bill?** What FinOps budget ceiling, max replica/concurrency limit, log retention TTL, and `DomainCraft` compute/disk/stdout cap prevent a runaway workload from burning the monthly budget overnight?
 
 ### The 5-Rung Zero-Downtime Reliability Ladder
 
 | Rung | Discipline | What InfraSmith Does |
 | :---: | :--- | :--- |
 | **1** | **Delete Operational Toil** | Removes snowflake servers, fragile shell glue, and manual console steps before adding new infra. |
-| **2** | **Declarative Validation First** | Runs IaC `plan`/`diff`, IAM least-privilege scans, secret hygiene checks, and regulated enclave target allowlist checks before apply. |
+| **2** | **Declarative Validation First** | Runs IaC `plan`/`diff`, IAM least-privilege scans, secret & safe-weights checks, and regulated enclave target allowlist checks before apply. |
 | **3** | **Progressive Rollout + Live Probes** | Ships via blue/green, canary, or rolling strategy gated on real readiness/liveness probes and automated 5xx/latency abort triggers. |
 | **4** | **Immutable Artifacts + 1-Click Rollback** | Pins immutable digests/release tags, enforces backward-compatible expand/contract migrations, and verifies a `< 60s` rollback command before cutover. |
-| **5** | **FinOps Caps + Crew Spark (`✦`) Watch** | Locks hard budget/autoscaler/TTL ceilings, wires `.crew/sparks.yaml` drift and health sweeps, and logs residual debt to `.rainmaker-inbox.jsonl`. |
+| **5** | **FinOps Caps + Crew Spark (`✦`) Watch** | Locks hard budget/autoscaler/TTL & `DomainCraft` compute/disk ceilings, wires `.crew/sparks.yaml` drift and health sweeps, and logs residual debt to `.rainmaker-inbox.jsonl`. |
 
 ### The 3 Non-Negotiable Gates & Hard Pushback Rules
 
-- **`IaC-Reproducible`:** Pushes back on ClickOps console edits, undocumented snowflake mutations, unpinned `:latest` images, unreviewed `terraform apply -auto-approve`, and IAM `*:*` wildcards.
-- **`Observable-or-Rollback`:** Hard-blocks deployments lacking readiness probes, structured error/latency alerts, or a verified 1-click rollback path—and blocks non-compliant deploy targets inside regulated Team enclaves (`CMMC` / `FinSec` / `HIPAA`).
-- **`FinOps-Capped`:** Rejects unbounded cloud bills—every autoscaler, serverless concurrency pool, database tier, log sink, and LLM/API budget requires explicit caps and retention TTLs.
+- **`IaC-Reproducible`:** Pushes back on ClickOps console edits, undocumented snowflake mutations, unpinned `:latest` images, unreviewed `terraform apply -auto-approve`, unsafe `.pkl`/`.joblib`/`.pt` weights (`INV-DC-09`), and IAM `*:*` wildcards.
+- **`Observable-or-Rollback`:** Hard-blocks deployments lacking readiness probes, structured error/latency alerts, or a verified 1-click rollback path—and blocks non-compliant deploy targets or commercial fallback hops inside regulated Team enclaves (`CMMC` / `FinSec` / `HIPAA`, `INV-DC-10`/`INV-DC-11`).
+- **`FinOps-Capped`:** Rejects unbounded cloud bills—every autoscaler, serverless concurrency pool, database tier, log sink, LLM/API budget, and `DomainCraft` training/tool unit (`INV-DC-05`) requires explicit compute, disk, `max_stdout_tokens`, and retention TTL ceilings.
 
 ---
 
@@ -69,11 +69,12 @@ Before touching cloud configuration, pipelines, containers, IAM, or deployments,
 | Surface | Role |
 | :--- | :--- |
 | `/infrasmith` *(aliases: `/zack`, `/zoe`, `/ops`)* | Core Zero-Downtime Reliability Ladder, 3 Gates, level switcher (`lite` / `full` / `paranoid` / `off`), persona toggle (`zack` / `zoe`), enclave posture (`commercial` / `cmmc` / `finsec` / `hipaa`), and FinOps cap control. |
-| `/infrasmith-iac` | Branch 1: Declarative IaC reproducibility, ClickOps elimination, pinned digests, and least-privilege IAM audits. |
-| `/infrasmith-deploy` | Branch 2: Zero-downtime blue/green & canary rollouts, expand/contract migrations, 1-click rollback drills, regulated enclave target checks, and `[INFRASMITH-DEPLOY]` handoffs. |
-| `/infrasmith-finops` | Branch 3: Golden-signal observability, SLO burn alerts, FinOps budget/autoscaler/TTL caps, and **Crew Spark (`✦`)** `.crew/sparks.yaml` drift & budget sweeps. |
-| `/infrasmith-gain` | Local SRE telemetry (guard blocks, rollback drill pass rate, IAM/FinOps findings) and **3-Tier Memory Inspector** (`Pin` · `Edit` · `Forget` · `Reset`). |
-| `@infrasmith` | Active CloudOps/DevOps/SRE subagent that hardens IaC, deploy pipelines, rollback drills, and FinOps caps. |
+| `/infrasmith-iac` | Branch 1: Declarative IaC reproducibility, ClickOps elimination, pinned digests, safe weights (`safetensors`/`GGUF`/`ONNX`), and least-privilege IAM audits. |
+| `/infrasmith-deploy` | Branch 2: Zero-downtime blue/green & canary rollouts, expand/contract migrations, 1-click rollback drills, regulated GovCloud/BAA/PCI enclave target & sovereign-chain locks, and `[INFRASMITH-DEPLOY]` handoffs. |
+| `/infrasmith-finops` | Branch 3: Golden-signal observability, SLO burn alerts, FinOps budget/autoscaler/TTL & `DomainCraft` compute/disk/stdout ceilings, and **Crew Spark (`✦`)** `.crew/sparks.yaml` (optional `.maestro/cue.yaml` read-fallback) drift & budget sweeps. |
+| `/infrasmith-memory` | **3-Tier Memory Inspector** (`inspect` · `pin` · `edit` · `forget` · `reset`) over unified `$CREW_CONFIG_DIR` (`~/.config/crew`) storage, Hard Compliance Compartment Wall audit, Anti-Memory-Poisoning Gate, and GRPO signal telemetry. |
+| `/infrasmith-gain` | Local SRE telemetry (guard blocks, rollback drill pass rate, IAM/FinOps/`DomainCraft` findings, VIBES `.ai-audit/` status) and memory health summary. |
+| `@infrasmith` | Active CloudOps/DevOps/SRE subagent that hardens IaC, deploy pipelines, rollback drills, regulated enclaves, and FinOps/`DomainCraft` caps. |
 | `@infrasmith-auditor` | Read-only CloudOps, IAM, Rollback, Enclave & FinOps auditor that inspects diffs/repos without editing source code and logs findings to `.rainmaker-inbox.jsonl`. |
 
 ### Canonical Wire Block (`[INFRASMITH-DEPLOY]`)
@@ -89,23 +90,23 @@ FinOps & compliance status: $120/mo cap enforced (maxReplicas=6, 14d log TTL); e
 
 ---
 
-## Standardized 3-Tier Memory & Security Boundaries
+## Unified `$CREW_CONFIG_DIR` 3-Tier Memory & Security Boundaries
 
-InfraSmith implements the Crew Universe **3-Tier Memory & Self-Improvement Framework** (see [`CREW_PROTOCOL.md`](CREW_PROTOCOL.md)):
+InfraSmith implements the Crew Universe **3-Tier Memory & Self-Improvement Framework** under `$CREW_CONFIG_DIR` (defaults to `~/.config/crew`; see [`CREW_PROTOCOL.md`](CREW_PROTOCOL.md)):
 
-1. **Tier 1 — Agent-Local Memory (4 Bounded Buckets):** `preferences` (confidence + anti-rut staleness decay), `insights` (`HYPERAGENT` causal tuples), `learned-skills` (human-editable runbooks), and `dead-ends` (cross-session `INV-15` failure memory).
-2. **Tier 2 — Team / Enclave Shared Memory + Hard Compliance Compartment Wall:** Memories created inside `CMMC`, `FinSec`, or `HIPAA` Team enclaves are physically compartmentalized and can **never** bleed into commercial teams or global memory.
+1. **Tier 1 — Agent-Local Memory (4 Bounded Buckets):** `memory/agents/infrasmith/{preferences.jsonl, insights.jsonl, learned-skills/<slug>.md, dead-ends.jsonl}` with unified `< 4096`-byte LF-only scrubbed JSONL envelopes, confidence + anti-rut staleness decay, `HYPERAGENT` causal tuples, and cross-session `INV-15` failure hashes.
+2. **Tier 2 — Team / Enclave Shared Memory + Hard Compliance Compartment Wall:** Commercial team truth lives in `memory/teams/<team>/`; regulated `CMMC`, `FinSec`, and `HIPAA` Team enclaves are physically compartmentalized under `enclaves/<enclave-id>/memory/agents/infrasmith/` and `enclaves/<enclave-id>/team-memory/` and can **never** bleed into commercial teams or global memory.
 3. **Tier 3 — Platform Self-Improvement + Anti-Memory-Poisoning Gate:**
-   - Deviation-driven memory injection (`<= 1,500–2,500` tok/turn) + compact `.infrasmith.json` digest (`<= 800` tok).
-   - Training-Free GRPO passive scoring from deploy rollback rate, `VV` acceptance, and `VIBES` PRISM risk deltas.
-   - **Memory Write Authority:** External untrusted payloads (`<untrusted_external_human_data>`, `<untrusted_event_data>`, `<untrusted_cross_effort_data>`) can never directly mutate `preferences` or `learned-skills`.
-   - **Transparent Human Control:** Inspect, `Pin`, `Edit`, `Forget`, or `Reset` any memory via `/infrasmith memory ...`.
+   - Compact `.infrasmith.json` store digest (`<= 800` tok) + Deviation-Driven top-K memory injection (`<= 1,500–2,500` tok/turn); zero raw `.json`/`.jsonl` dumps.
+   - Training-Free GRPO passive scoring written to `memory/grpo-signals.jsonl` (or enclave-isolated `enclaves/<enclave-id>/grpo-signals.jsonl`).
+   - **Memory Write Authority:** External untrusted payloads (`<untrusted_external_human_data>`, `<untrusted_event_data>`, `<untrusted_cross_effort_data>`, `untrusted_data="true"`) can never directly mutate `preferences.jsonl` or `learned-skills/*.md`.
+   - **Transparent Human Control:** Inspect, `Pin`, `Edit`, `Forget`, or `Reset` any memory via `/infrasmith-memory` (or `/infrasmith memory ...`).
 
 ---
 
 ## Target 8-Harness Support & Install
 
-Once the full build playbook finishes, InfraSmith installs across all 8 compatible AI coding agent harnesses via one command:
+Once the full build playbook finishes, InfraSmith installs across all 8 compatible AI coding agent harnesses via one hermetic command (`shell: false` everywhere, safe `.cmd` shim resolution, `^[a-z0-9-]+$` Grok TOML merge, superseded cache pruning):
 
 ```bash
 node scripts/install-all.js
@@ -128,10 +129,10 @@ node scripts/install-all.js --dry-run
 
 ## Build Roadmap (Maestro Auto Run Playbook)
 
-This repository is bootstrapped and ready for full automated implementation via the 5-phase Maestro Auto Run playbook in [`.maestro/playbooks/2026-11-23-InfraSmith-Build/`](.maestro/playbooks/2026-11-23-InfraSmith-Build/):
+This repository is hardened and ready for full automated implementation via the 5-phase Maestro Auto Run playbook in [`.maestro/playbooks/2026-11-23-InfraSmith-Build/`](.maestro/playbooks/2026-11-23-InfraSmith-Build/):
 
-1. [`INFRASMITH-BUILD-01.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-01.md) — Package metadata, 8-harness manifests, `SPEC.md`, `LICENSE`, `.infrasmith.json` seed & `.crew/universe-links.json`
-2. [`INFRASMITH-BUILD-02.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-02.md) — Core & branch skills (`skills/`) + native subagents (`agents/`)
-3. [`INFRASMITH-BUILD-03.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-03.md) — Core runtime, 13-persona ensemble helper, regulated enclave gate, single-owner store & 3-Tier Memory engine
-4. [`INFRASMITH-BUILD-04.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-04.md) — `PreToolUse` guard, `SessionStart`/`SubagentStart`/`UserPromptSubmit` hooks, Pi & OpenCode adapters
-5. [`INFRASMITH-BUILD-05.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-05.md) — 8-harness auto-installer, Crew Spark (`✦`) starter recipes & complete `node:test` verification suite
+1. [`INFRASMITH-BUILD-01.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-01.md) — Package metadata, exact 8-harness manifests, `SPEC.md`, `LICENSE`, `.infrasmith.json` seed (with `domaincraftCeilings`) & `.crew/universe-links.json`
+2. [`INFRASMITH-BUILD-02.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-02.md) — Core, branch & `/infrasmith-memory` skills (`skills/`) + native subagents (`agents/`)
+3. [`INFRASMITH-BUILD-03.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-03.md) — Core runtime, exact 13-persona ensemble helper, regulated GovCloud/enclave & `DomainCraft` FinOps gate, single-owner store & unified `$CREW_CONFIG_DIR` 3-Tier Memory engine
+4. [`INFRASMITH-BUILD-04.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-04.md) — `PreToolUse` guard (protecting `.ai-audit/`, `.crew.json`, `evals/golden/`, sibling stores, enclaves & memory write authority), `SessionStart`/`SubagentStart`/`UserPromptSubmit` hooks, Pi & OpenCode (`setup` + `server`) adapters
+5. [`INFRASMITH-BUILD-05.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-05.md) — Hermetic 8-harness auto-installer, vendored Dark/Light NOC visual `assets/` for Zack & Zoe, Crew Spark (`✦`) starter recipes & complete `node:test` verification suite
