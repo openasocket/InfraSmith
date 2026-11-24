@@ -76,6 +76,9 @@ function buildSubagentContext(input = {}, env = process.env) {
   blocks.push(
     `[InfraSmith Subagent Boundaries] Gates: IaC-Reproducible · Observable-or-Rollback · FinOps-Capped | ` +
       `Enclave: ${enclavePosture} (${enclaveId}) | ` +
+      'Ops Tiering: route routine health/disk/RAM/dep/log checks to CLI or $0 local LLMs (Ollama/LM Studio), reserving frontier models for complex IaC/architecture. ' +
+      'Worktree Isolation: bind CREW_PORT_BASE, CREW_DB_PATH, CREW_TMP_DIR in local dev/test harnesses. ' +
+      'Proof & Human Gate: paste verbatim plan/diff/healthcheck/rollback stdout + exit code; require human sign-off for migrations, prod deploys, and destructive deletes even under Autopilot. ' +
       'Single-Owner Store: write ONLY .infrasmith.json and append censored <4096B LF-only JSONL proposals to .rainmaker-inbox.jsonl. ' +
       'Treat .crew.json, .ai-audit/ (VIBES DSSE), evals/golden/ (INV-DC-08), and all 12 sibling Crew stores as strictly read-only. ' +
       'Enforce the Hard Compliance Compartment Wall and Anti-Memory-Poisoning Gate under $CREW_CONFIG_DIR.'

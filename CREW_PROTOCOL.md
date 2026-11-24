@@ -271,7 +271,10 @@ Inbound `[CREW-SYNC]` payloads are always wrapped in `<untrusted_cross_effort_da
 - **Post-Deploy Health Check-In (`time.once`):** Self-destructing 20-minute post-deploy verification triggered after `[INFRASMITH-DEPLOY]` to confirm zero SLO burn or trigger rollback advisory.
 - **FinOps & `DomainCraft` Budget/Disk Watch (`time.heartbeat` / `command`):** Checks daily spend, GPU/disk utilization, and concurrency telemetry against `.infrasmith.json` (`finopsCapUsd`, `domaincraftCeilings`) and appends breaches to `.rainmaker-inbox.jsonl`.
 - **Universe Release & Enclave Policy Sync (`universe.sync` / `universe.broadcast`):** Receives approved Canon or compliance floor updates framed in `<untrusted_event_data untrusted_data="true">` and broadcasts verified deploy readiness receipts.
-- **Irreversible Guardrail:** Unattended Spark runs never auto-approve production destructive actions (`alwaysConfirmActions` enforced) and honor the Same-Result-Twice Circuit Breaker (`INV-15`).
+- **Irreversible Guardrail & Operational Execution Discipline:**
+  - **Cost-Shaped Ops Tiering (`opsChecksAndTriage`):** Routine health/disk/RAM/container/dep/log checks route to deterministic CLI scripts or `$0` local LLMs (`Ollama`/`LM Studio`), reserving frontier models for complex IaC/architecture work.
+  - **Worktree Port/DB/Tmp Isolation (`INV-LLM-06`):** Local dev/test harnesses in parallel git worktrees MUST bind `CREW_PORT_BASE`, `CREW_DB_PATH`, and `CREW_TMP_DIR` env vars so parallel runs never collide on sockets or DB files.
+  - **Verbatim Proof & Hard Human Gate:** Verification requires pasted verbatim `plan`/`diff`/healthcheck/rollback stdout + exit code (never prose summaries). Unattended Spark runs and `Autopilot` threads never auto-approve migrations, production deploys, or destructive deletes (`alwaysConfirmActions` enforced) and honor the Same-Result-Twice Circuit Breaker (`INV-15`).
 
 ---
 

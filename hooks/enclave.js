@@ -258,6 +258,30 @@ function findClickOpsCommand(cmd) {
     return 'ClickOps blocked: destructive "aws ... delete-* --force" without --dry-run — validate declaratively first';
   }
 
+  // pulumi destroy --yes / -y or cdk destroy --force / -f (Hard Human Gate bypass)
+  if (/\bpulumi\s+destroy\b[^\n;|&]*(?:--yes|\s-y\b)/i.test(s)) {
+    return 'ClickOps blocked (Hard Human Gate): unreviewed "pulumi destroy --yes" — require verbatim preview stdout and human sign-off even under Autopilot';
+  }
+  if (/\bcdk\s+destroy\b[^\n;|&]*(?:--force|\s-f\b)/i.test(s)) {
+    return 'ClickOps blocked (Hard Human Gate): unreviewed "cdk destroy --force" — require verbatim diff stdout and human sign-off even under Autopilot';
+  }
+
+  // kubectl delete ... --force without --dry-run (Hard Human Gate)
+  if (
+    /\bkubectl\s+(?:[^\n;|&]*\s+)?delete\b[^\n;|&]*--force\b/i.test(s) &&
+    !/--dry-run\b/i.test(s)
+  ) {
+    return 'ClickOps blocked (Hard Human Gate): destructive "kubectl delete --force" — require verbatim diff and human sign-off even under Autopilot';
+  }
+
+  // Destructive DB migration/drop bypasses (Hard Human Gate even under Autopilot)
+  if (
+    /\bprisma\s+(?:migrate\s+reset[^\n;|&]*--force|db\s+push[^\n;|&]*--force-reset)\b/i.test(s) ||
+    /\b(?:rails|rake|sequelize(?:-cli)?)\s+db:drop\b/i.test(s)
+  ) {
+    return 'ClickOps blocked (Hard Human Gate): destructive database migration/drop requires verbatim migration plan and explicit human sign-off even under Autopilot';
+  }
+
   return null;
 }
 
@@ -609,6 +633,102 @@ function findSovereignChainViolation(text, posture = 'commercial') {
   return null;
 }
 
+// 8. Worktree Port/DB/Tmp Isolation Inspector (CREW_PORT_BASE, CREW_DB_PATH, CREW_TMP_DIR)
+function inspectWorktreeIsolation(env = process.env) {
+  const safeEnv = env && typeof env === 'object' ? env : {};
+  const rawPort = safeEnv.CREW_PORT_BASE !== undefined ? String(safeEnv.CREW_PORT_BASE).trim() : '';
+  const rawDb = safeEnv.CREW_DB_PATH !== undefined ? String(safeEnv.CREW_DB_PATH).trim() : '';
+  const rawTmp = safeEnv.CREW_TMP_DIR !== undefined ? String(safeEnv.CREW_TMP_DIR).trim() : '';
+
+  const missing = [];
+  const invalid = [];
+  let portBase = null;
+
+  if (!rawPort) {
+    missing.push('CREW_PORT_BASE');
+  } else if (!/^\d+$/.test(rawPort)) {
+    invalid.push('CREW_PORT_BASE');
+  } else {
+    const n = Number(rawPort);
+    if (!Number.isInteger(n) || n < 1024 || n > 64511) {
+      invalid.push('CREW_PORT_BASE');
+    } else {
+      portBase = n;
+    }
+  }
+
+  if (!rawDb) missing.push('CREW_DB_PATH');
+  if (!rawTmp) missing.push('CREW_TMP_DIR');
+
+  const configuredCount = (rawPort ? 1 : 0) + (rawDb ? 1 : 0) + (rawTmp ? 1 : 0);
+  return {
+    isolated: missing.length === 0 && invalid.length === 0,
+    configuredCount,
+    missing,
+    invalid,
+    portBase,
+    dbBound: Boolean(rawDb),
+    tmpBound: Boolean(rawTmp),
+  };
+}
+
+// 9. Cost-Shaped Ops Task Tiering Classifier (FinOps-Capped: opsChecksAndTriage vs leadSpec)
+const FRONTIER_OPS_RE =
+  /\b(?:terraform|opentofu|tofu|pulumi|cdk|cloudformation|architecture|iam\s+policy|enclave|cmmc|hipaa|finsec|migration\s+plan|expand\/contract|post-?mortem|root[- ]cause|blue\/green|canary\s+design|zero-downtime\s+redesign)\b/i;
+const ROUTINE_CLI_OPS_RE =
+  /\b(?:disk\s+(?:usage|space|check)|df\b|du\b|ram\b|memory\s+(?:usage|check)|free\s+-|vm_stat|health\s*check|\/healthz|\/readyz|container\s+status|docker\s+ps|kubectl\s+get|pod\s+status|dep(?:endency)?\s+(?:scan|audit)|npm\s+audit|cve\s+scan|test\s+runner|log\s+(?:tail|filter|grep|triage|scan))\b/i;
+
+function classifyOpsTaskTier(taskText) {
+  const s = String(taskText || '').trim();
+  if (!s) {
+    return {
+      tier: 'opsChecksAndTriage',
+      runtime: 'deterministic-cli',
+      providers: ['cli', 'ollama', 'lm-studio'],
+      useFrontier: false,
+    };
+  }
+  if (FRONTIER_OPS_RE.test(s)) {
+    return {
+      tier: 'leadSpec',
+      runtime: 'frontier',
+      providers: ['frontier'],
+      useFrontier: true,
+    };
+  }
+  if (ROUTINE_CLI_OPS_RE.test(s)) {
+    const needsLocalTriage = /\b(?:triage|cluster|summar|anomal|log\s+(?:triage|analysis))\b/i.test(s);
+    return {
+      tier: 'opsChecksAndTriage',
+      runtime: needsLocalTriage ? 'local-llm' : 'deterministic-cli',
+      providers: needsLocalTriage ? ['ollama', 'lm-studio', 'cli'] : ['cli', 'ollama', 'lm-studio'],
+      useFrontier: false,
+    };
+  }
+  return {
+    tier: 'opsChecksAndTriage',
+    runtime: 'local-llm',
+    providers: ['ollama', 'lm-studio', 'cli'],
+    useFrontier: false,
+  };
+}
+
+// 10. Verbatim Plan / Diff / Healthcheck / Rollback Proof Checker (Pasted, Not Summarized)
+function hasVerbatimCommandProof(text) {
+  const s = String(text || '');
+  if (s.trim().length < 20) return false;
+  const hasExitCode = /\b(?:exit(?:\s+code)?|status)\s*[:=]\s*0\b|\bexited\s+(?:with\s+)?code\s+0\b/i.test(s);
+  const hasFencedOutput = /```[\s\S]{10,}?```/.test(s);
+  const hasRawOpsEvidence =
+    /\bPlan:\s+\d+\s+to\s+add,\s+\d+\s+to\s+change,\s+\d+\s+to\s+destroy\b/i.test(s) ||
+    /\bNo changes\.\s+Your infrastructure matches\b/i.test(s) ||
+    /\bHTTP\/(?:1\.[01]|2)\s+200\b/i.test(s) ||
+    /\bRollback\s+was\s+a\s+success\b/i.test(s) ||
+    /^(?:diff\s+--git|---|\+\+\+|@@\s+-)/m.test(s) ||
+    /^\$\s+\S+/m.test(s);
+  return (hasFencedOutput && (hasExitCode || hasRawOpsEvidence)) || (hasExitCode && hasRawOpsEvidence);
+}
+
 module.exports = {
   ENCLAVE_POSTURES,
   DEFAULT_DOMAINCRAFT_CEILINGS,
@@ -623,4 +743,7 @@ module.exports = {
   findUnsafeWeightFormat,
   findDomainCraftFinOpsViolation,
   findSovereignChainViolation,
+  inspectWorktreeIsolation,
+  classifyOpsTaskTier,
+  hasVerbatimCommandProof,
 };
