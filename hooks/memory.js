@@ -31,6 +31,7 @@ const {
 const {
   SENSITIVE_TEXT,
   MAX_JSONL_LINE_BYTES,
+  findSensitiveMatch,
   writeAtomicSync,
   sanitizeText,
 } = require('./deploy');
@@ -350,7 +351,7 @@ function serializeBoundedJsonlLine(record) {
     throw new Error(`Memory JSONL line exceeds ${MAX_JSONL_LINE_BYTES} bytes`);
   }
   SENSITIVE_TEXT.lastIndex = 0;
-  if (SENSITIVE_TEXT.test(line)) {
+  if (SENSITIVE_TEXT.test(line) || findSensitiveMatch(line)) {
     SENSITIVE_TEXT.lastIndex = 0;
     throw new Error('Memory JSONL line failed SENSITIVE_TEXT scrubbing');
   }

@@ -27,10 +27,486 @@ const RAINMAKER_INBOX_FILE = '.rainmaker-inbox.jsonl';
 const MAX_JSONL_LINE_BYTES = 4096;
 const MAX_DIGEST_TOKENS = 800;
 const MAX_DIGEST_CHARS = 2800;
+const MAX_GUARD_INPUT_BYTES = 512 * 1024;
+const MAX_DECODE_DEPTH = 3;
+const MAX_BASE64_CANDIDATES = 128;
+const MAX_BASE64_DECODED_BYTES = 4096;
 
 // Universal censorship pattern: blocks URLs/URIs, IPv4, IPv6, Windows UNC paths, emails,
-// internal hostnames, absolute local paths (Unix home & Windows drive), and real cloud/API tokens.
-const SENSITIVE_TEXT = /(?:(?:https?|wss?|ssh|ftp|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis(?:s)?):\/\/\S+|\[(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F:.]{0,15}\]|(?<![A-Za-z0-9_])(?:[0-9a-fA-F]{1,4}:){1,7}:[0-9a-fA-F:.]{0,24}|(?<![A-Za-z0-9_])::(?:[0-9a-fA-F]{1,4}:){0,6}(?:[0-9a-fA-F]{1,4}(?:\.\d{1,3}){0,3}|[0-9a-fA-F]{1,4}:?|1)\b|\b(?:fe80|2001:0?db8|fc00|fd[0-9a-fA-F]{2}):[0-9a-fA-F:.]*|\b(?:[0-9a-fA-F]{1,4}:){4,7}[0-9a-fA-F]{1,4}\b|\\\\(?:\\\\)?[A-Za-z0-9_.-]+(?:\\+[A-Za-z0-9_.$+-]+)+|\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[\w.+-]+@[\w-]+\.[\w.-]+\b|\b[\w-]+\.(?:internal|corp|local|lan|amazonaws\.com|rds\.amazonaws\.com|svc\.cluster\.local)\b|\/(?:Users|home|private|var\/folders)\/\S+|[A-Za-z]:\\\S+|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35})\b)/gi;
+// internal hostnames, absolute local paths (Unix & Windows), PEM keys, and cloud/API tokens.
+const SENSITIVE_TEXT = /(?:-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----|(?:\b(?:https?|wss?|ftps?|sftp|ssh|file|ldaps?|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?|amqps?|grpc|smb|nfs):\/\/\S+)|\[(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F:.]{0,15}\]|(?<![A-Za-z0-9_])(?:[0-9a-fA-F]{1,4}:){1,7}:[0-9a-fA-F:.]{0,24}|(?<![A-Za-z0-9_])::(?:[0-9a-fA-F]{1,4}:){0,6}(?:[0-9a-fA-F]{1,4}(?:\.\d{1,3}){0,3}|[0-9a-fA-F]{1,4}:?|1)\b|\b(?:fe80|2001:0?db8|fc00|fd[0-9a-fA-F]{2}):[0-9a-fA-F:.]*|\b(?:[0-9a-fA-F]{1,4}:){4,7}[0-9a-fA-F]{1,4}\b|\\\\(?:\\\\)?[A-Za-z0-9_.-]+(?:\\+[A-Za-z0-9_.$+-]+)+|\\\\[.?]\\[^\s"'<>]+|\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b|\b[\w-]+(?:\.[\w-]+)*\.(?:internal|corp|local|lan|amazonaws\.com|rds\.amazonaws\.com|svc\.cluster\.local)\b|(?<![A-Za-z0-9_.-])\/{1,}(?:Users|home|private|var\/folders|root|Volumes|etc|tmp)\/[^\s"'<>]+|(?<![A-Za-z0-9_.-])~(?:[A-Za-z0-9._-]+)?\/[^\s"'<>]+|(?<![A-Za-z0-9_])[A-Za-z]:(?:\\|\/)[^\s"'<>]+|\b(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|APKA|AROA|ASCA)[A-Z0-9]{16}\b|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:sk|rk)_live_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,}|sk-ant-(?:api\d{2}-)?[A-Za-z0-9_-]{16,}|sk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{20,}|xox[abpors]-[A-Za-z0-9-]{10,}|xapp-\d-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b)/gi;
+
+const SENSITIVE_CHECKS = [
+  {
+    kind: 'secret',
+    regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----|\b(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|APKA|AROA|ASCA)[A-Z0-9]{16}\b|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:sk|rk)_live_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,}|sk-ant-(?:api\d{2}-)?[A-Za-z0-9_-]{16,}|sk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{20,}|xox[abpors]-[A-Za-z0-9-]{10,}|xapp-\d-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g,
+  },
+  {
+    kind: 'URL/URI',
+    regex: /\b(?:https?|wss?|ftps?|sftp|ssh|file|ldaps?|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?|amqps?|grpc|smb|nfs):\/\/\S+/gi,
+  },
+  {
+    kind: 'UNC path',
+    regex: /\\\\(?:\\\\)?[A-Za-z0-9_.-]+(?:\\+[A-Za-z0-9_.$+-]+)+|\\\\[.?]\\[^\s"'<>]+/gi,
+  },
+  {
+    kind: 'IPv4 address',
+    regex: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g,
+  },
+  {
+    kind: 'IPv6 address',
+    regex: /\[(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F:.]{0,15}\]|(?<![A-Za-z0-9_])(?:[0-9a-fA-F]{1,4}:){1,7}:[0-9a-fA-F:.]{0,24}|(?<![A-Za-z0-9_])::(?:[0-9a-fA-F]{1,4}:){0,6}(?:[0-9a-fA-F]{1,4}(?:\.\d{1,3}){0,3}|[0-9a-fA-F]{1,4}:?|1)\b|\b(?:fe80|2001:0?db8|fc00|fd[0-9a-fA-F]{2}):[0-9a-fA-F:.]*|\b(?:[0-9a-fA-F]{1,4}:){4,7}[0-9a-fA-F]{1,4}\b/gi,
+  },
+  {
+    kind: 'email address',
+    regex: /\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g,
+  },
+  {
+    kind: 'internal hostname',
+    regex: /\b[\w-]+(?:\.[\w-]+)*\.(?:internal|corp|local|lan|amazonaws\.com|rds\.amazonaws\.com|svc\.cluster\.local)\b/gi,
+  },
+  {
+    kind: 'absolute local path',
+    regex: /(?<![A-Za-z0-9_.-])\/{1,}(?:Users|home|private|var\/folders|root|Volumes|etc|tmp)\/[^\s"'<>]+|(?<![A-Za-z0-9_.-])~(?:[A-Za-z0-9._-]+)?\/[^\s"'<>]+|(?<![A-Za-z0-9_])[A-Za-z]:(?:\\|\/)[^\s"'<>]+/gi,
+  },
+];
+
+// Multi-view RT-GATE-01 de-obfuscation primitives (parity with Crew/crates/crew-core/src/guard.rs):
+// zero-width/bidi/tag stripping, NFKC + confusable separators, JSON \uXXXX/\xXX/\/ escapes,
+// URL percent-decoding, and RFC 4648 standard/URL-safe Base64 token decoding.
+const INVISIBLE_OBFUSCATION_RE =
+  /[\u0000\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF\uFFA0\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
+
+const BASE64_SPAN_RE = /[A-Za-z0-9+/_-]{12,}={0,2}/g;
+const UTF8_FATAL_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+function stripInvisibleChars(input) {
+  return String(input || '').replace(INVISIBLE_OBFUSCATION_RE, '');
+}
+
+function normalizeConfusableChars(input) {
+  return String(input || '')
+    .replace(/[\u2215\u2044\u29F8\uFF0F]/g, '/')
+    .replace(/[\u29F5\u29F9\uFE68\uFF3C]/g, '\\')
+    .replace(/[\u2024\u3002\uFF0E\uFF61]/g, '.');
+}
+
+function normalizeUnicode(input) {
+  return normalizeConfusableChars(stripInvisibleChars(input).normalize('NFKC'));
+}
+
+function parseHexChunk(str, start, len) {
+  if (start + len > str.length) return -1;
+  let val = 0;
+  for (let i = 0; i < len; i++) {
+    const code = str.charCodeAt(start + i);
+    let nib;
+    if (code >= 48 && code <= 57) nib = code - 48;
+    else if (code >= 97 && code <= 102) nib = code - 87;
+    else if (code >= 65 && code <= 70) nib = code - 55;
+    else return -1;
+    val = (val << 4) | nib;
+  }
+  return val;
+}
+
+function decodeEscapesOnce(input, decodeControlAndSlashes) {
+  const s = String(input || '');
+  const len = s.length;
+  let out = '';
+  let i = 0;
+
+  while (i < len) {
+    const ch = s[i];
+    if (ch === '\\' && i + 1 < len) {
+      const next = s[i + 1];
+
+      // \uXXXX (including UTF-16 surrogate pairs)
+      if ((next === 'u' || next === 'U') && i + 6 <= len) {
+        const hi = parseHexChunk(s, i + 2, 4);
+        if (hi >= 0) {
+          if (
+            hi >= 0xd800 &&
+            hi <= 0xdbff &&
+            i + 12 <= len &&
+            s[i + 6] === '\\' &&
+            (s[i + 7] === 'u' || s[i + 7] === 'U')
+          ) {
+            const lo = parseHexChunk(s, i + 8, 4);
+            if (lo >= 0xdc00 && lo <= 0xdfff) {
+              const cp = 0x10000 + (((hi - 0xd800) << 10) | (lo - 0xdc00));
+              out += String.fromCodePoint(cp);
+              i += 12;
+              continue;
+            }
+          }
+          out += String.fromCharCode(hi);
+          i += 6;
+          continue;
+        }
+      }
+
+      // \xXX hex escape
+      if ((next === 'x' || next === 'X') && i + 4 <= len) {
+        const byteVal = parseHexChunk(s, i + 2, 2);
+        if (byteVal >= 0) {
+          out += String.fromCharCode(byteVal);
+          i += 4;
+          continue;
+        }
+      }
+
+      // JSON escaped forward slash \/
+      if (next === '/') {
+        out += '/';
+        i += 2;
+        continue;
+      }
+
+      if (decodeControlAndSlashes) {
+        if (next === '\\') {
+          out += '\\';
+          i += 2;
+          continue;
+        }
+        if (next === '"') {
+          out += '"';
+          i += 2;
+          continue;
+        }
+        if (next === 'n') {
+          out += '\n';
+          i += 2;
+          continue;
+        }
+        if (next === 'r') {
+          out += '\r';
+          i += 2;
+          continue;
+        }
+        if (next === 't') {
+          out += '\t';
+          i += 2;
+          continue;
+        }
+      } else if (next === '\\' && i + 2 < len) {
+        const third = s[i + 2];
+        if (
+          ((third === 'u' || third === 'U') && parseHexChunk(s, i + 3, 4) >= 0) ||
+          ((third === 'x' || third === 'X') && parseHexChunk(s, i + 3, 2) >= 0)
+        ) {
+          out += '\\';
+          i += 2;
+          continue;
+        }
+      }
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
+
+function decodeJsonEscapes(input, decodeControlAndSlashes = true) {
+  let current = String(input || '');
+  for (let pass = 0; pass < MAX_DECODE_DEPTH; pass++) {
+    const next = decodeEscapesOnce(current, decodeControlAndSlashes);
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+function decodeUrlPercentOnce(input) {
+  const s = String(input || '');
+  if (!s.includes('%')) return { text: s, changed: false };
+  const rawBytes = Buffer.from(s, 'utf8');
+  const out = [];
+  let changed = false;
+
+  for (let i = 0; i < rawBytes.length; i++) {
+    if (rawBytes[i] === 0x25 && i + 2 < rawBytes.length) {
+      const hexStr = rawBytes.subarray(i + 1, i + 3).toString('ascii');
+      const val = parseHexChunk(hexStr, 0, 2);
+      if (val >= 0) {
+        out.push(val);
+        changed = true;
+        i += 2;
+        continue;
+      }
+    }
+    out.push(rawBytes[i]);
+  }
+
+  if (!changed) return { text: s, changed: false };
+  return { text: Buffer.from(out).toString('utf8'), changed: true };
+}
+
+function decodeUrlPercent(input) {
+  let current = String(input || '');
+  for (let pass = 0; pass < MAX_DECODE_DEPTH; pass++) {
+    const { text, changed } = decodeUrlPercentOnce(current);
+    if (!changed || text === current) break;
+    current = text;
+  }
+  return current;
+}
+
+function decodeBase64Text(token) {
+  const trimmed = String(token || '').trim();
+  if (trimmed.length < 12) return null;
+
+  const hasStd = trimmed.includes('+') || trimmed.includes('/');
+  const hasUrl = trimmed.includes('-') || trimmed.includes('_');
+  if (hasStd && hasUrl) return null;
+
+  const unpadded = trimmed.replace(/=+$/, '');
+  const padCount = trimmed.length - unpadded.length;
+  if (padCount > 2 || unpadded.includes('=')) return null;
+  if (padCount > 0 && trimmed.length % 4 !== 0) return null;
+  if (unpadded.length % 4 === 1) return null;
+
+  const estimated = Math.floor((unpadded.length * 3) / 4);
+  if (estimated === 0 || estimated > MAX_BASE64_DECODED_BYTES) return null;
+
+  const stdUnpadded = hasUrl ? unpadded.replace(/-/g, '+').replace(/_/g, '/') : unpadded;
+  if (!/^[A-Za-z0-9+/]+$/.test(stdUnpadded)) return null;
+  const padNeeded = (4 - (stdUnpadded.length % 4)) % 4;
+  const buf = Buffer.from(stdUnpadded + '='.repeat(padNeeded), 'base64');
+  if (buf.length === 0 || buf.length > MAX_BASE64_DECODED_BYTES) return null;
+
+  let text;
+  try {
+    text = UTF8_FATAL_DECODER.decode(buf);
+  } catch {
+    return null;
+  }
+
+  let total = 0;
+  let printable = 0;
+  let cleaned = '';
+  for (const ch of text) {
+    total += 1;
+    const cp = ch.codePointAt(0);
+    if (ch === '\t' || ch === '\n' || ch === '\r' || (cp >= 0x20 && cp !== 0x7f && !(cp >= 0x80 && cp <= 0x9f))) {
+      printable += 1;
+      cleaned += ch;
+    } else if (cp === 0) {
+      cleaned += ch;
+    } else {
+      cleaned += ' ';
+    }
+  }
+
+  if (total < 7 || printable * 100 < total * 85) return null;
+  return cleaned;
+}
+
+function collectBase64Subtokens(span) {
+  const out = [span];
+  if (!/[_\-/+]/.test(span)) return out;
+  for (const delim of ['_', '-', '/']) {
+    const pos = span.indexOf(delim);
+    if (pos >= 0) {
+      const suffix = span.slice(pos + 1);
+      if (suffix.length >= 12 && !out.includes(suffix)) out.push(suffix);
+    }
+    for (const part of span.split(delim)) {
+      if (part.length >= 12 && !out.includes(part)) out.push(part);
+    }
+  }
+  return out;
+}
+
+function isPureBase64Line(line) {
+  const trimmed = String(line || '').trim();
+  if (trimmed.length < 8) return false;
+  const unpadded = trimmed.replace(/=+$/, '');
+  const pad = trimmed.length - unpadded.length;
+  if (pad > 2 || !unpadded) return false;
+  return /^[A-Za-z0-9+/_-]+$/.test(unpadded);
+}
+
+function extractMultilineBase64Blocks(input) {
+  if (!input.includes('\n')) return [];
+  const blocks = [];
+  let current = '';
+  let runLines = 0;
+  const maxChars = MAX_BASE64_DECODED_BYTES * 2;
+
+  for (const line of input.split('\n')) {
+    const trimmed = line.trim();
+    if (isPureBase64Line(trimmed) && current.length + trimmed.length <= maxChars) {
+      current += trimmed;
+      runLines += 1;
+    } else {
+      if (runLines >= 2 && current.length >= 12) blocks.push(current);
+      current = '';
+      runLines = 0;
+    }
+  }
+  if (runLines >= 2 && current.length >= 12) blocks.push(current);
+  return blocks;
+}
+
+function extractBase64DecodedViews(input) {
+  const s = String(input || '');
+  const decodedViews = [];
+  const seenTokens = new Set();
+  const seenDecoded = new Set();
+
+  const pushDecoded = (cand) => {
+    const decoded = decodeBase64Text(cand);
+    if (!decoded) return;
+    const normalized = normalizeUnicode(decodeUrlPercent(decodeJsonEscapes(stripInvisibleChars(decoded))));
+    if (!normalized || seenDecoded.has(normalized)) return;
+    seenDecoded.add(normalized);
+    decodedViews.push(normalized);
+
+    // One nested Base64 pass (e.g., double-encoded PAT)
+    if (decodedViews.length < MAX_BASE64_CANDIDATES) {
+      const nestedRe = new RegExp(BASE64_SPAN_RE.source, 'g');
+      let nm;
+      while ((nm = nestedRe.exec(normalized)) !== null) {
+        let addedNested = false;
+        for (const nestedCand of collectBase64Subtokens(nm[0])) {
+          const nested = decodeBase64Text(nestedCand);
+          if (!nested) continue;
+          const nestedNorm = normalizeUnicode(decodeUrlPercent(decodeJsonEscapes(stripInvisibleChars(nested))));
+          if (nestedNorm && !seenDecoded.has(nestedNorm)) {
+            seenDecoded.add(nestedNorm);
+            decodedViews.push(nestedNorm);
+            addedNested = true;
+            break;
+          }
+        }
+        if (addedNested || decodedViews.length >= MAX_BASE64_CANDIDATES) break;
+      }
+    }
+  };
+
+  const re = new RegExp(BASE64_SPAN_RE.source, 'g');
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    if (seenTokens.size >= MAX_BASE64_CANDIDATES) break;
+    for (const cand of collectBase64Subtokens(m[0])) {
+      if (seenTokens.size >= MAX_BASE64_CANDIDATES) break;
+      if (seenTokens.has(cand)) continue;
+      seenTokens.add(cand);
+      pushDecoded(cand);
+    }
+  }
+
+  for (const block of extractMultilineBase64Blocks(s)) {
+    if (seenTokens.size >= MAX_BASE64_CANDIDATES) break;
+    if (seenTokens.has(block)) continue;
+    seenTokens.add(block);
+    pushDecoded(block);
+  }
+
+  return decodedViews;
+}
+
+function buildInspectionViews(raw) {
+  const input = String(raw || '').slice(0, MAX_GUARD_INPUT_BYTES);
+  const views = [];
+  const seen = new Set();
+
+  const pushView = (view, text) => {
+    if (!text || seen.has(text)) return;
+    seen.add(text);
+    views.push({ view, text });
+  };
+
+  pushView('raw', input);
+
+  const stripped = stripInvisibleChars(input);
+  const normalized = normalizeUnicode(stripped);
+  pushView('normalized', normalized);
+
+  const jsonUnescaped = normalizeUnicode(decodeJsonEscapes(stripped, true));
+  pushView('json_unescaped', jsonUnescaped);
+
+  const pathUnescaped = normalizeUnicode(decodeJsonEscapes(stripped, false));
+  pushView('json_unescaped', pathUnescaped);
+
+  const urlFromJson = normalizeUnicode(decodeJsonEscapes(decodeUrlPercent(jsonUnescaped), true));
+  pushView('url_decoded', urlFromJson);
+
+  const urlFromNorm = normalizeUnicode(decodeUrlPercent(normalized));
+  pushView('url_decoded', urlFromNorm);
+
+  let b64Count = 0;
+  for (const src of [normalized, jsonUnescaped, urlFromJson, urlFromNorm]) {
+    if (!src || b64Count >= MAX_BASE64_CANDIDATES) break;
+    for (const decoded of extractBase64DecodedViews(src)) {
+      if (b64Count >= MAX_BASE64_CANDIDATES) break;
+      if (!seen.has(decoded)) {
+        seen.add(decoded);
+        views.push({ view: 'base64_decoded', text: decoded });
+        b64Count += 1;
+      }
+    }
+  }
+
+  return views;
+}
+
+function scanSingleViewForSensitive(text) {
+  for (const chk of SENSITIVE_CHECKS) {
+    chk.regex.lastIndex = 0;
+    const m = chk.regex.exec(text);
+    chk.regex.lastIndex = 0;
+    if (m) return { kind: chk.kind };
+  }
+  return null;
+}
+
+function findSensitiveMatch(text) {
+  const s = String(text || '');
+  if (!s) return null;
+  for (const { view, text: viewText } of buildInspectionViews(s)) {
+    const hit = scanSingleViewForSensitive(viewText);
+    if (hit) return { kind: hit.kind, view };
+  }
+  return null;
+}
+
+function collectJsonStringLeaves(val, out) {
+  if (typeof val === 'string') {
+    out.push(val);
+    return;
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) collectJsonStringLeaves(item, out);
+    return;
+  }
+  if (val && typeof val === 'object') {
+    for (const [k, v] of Object.entries(val)) {
+      out.push(k);
+      collectJsonStringLeaves(v, out);
+    }
+  }
+}
+
+function findSensitiveInJson(rawText, parsed) {
+  const rawHit = findSensitiveMatch(rawText);
+  if (rawHit) return rawHit;
+  if (parsed && typeof parsed === 'object') {
+    const leaves = [];
+    collectJsonStringLeaves(parsed, leaves);
+    const seen = new Set();
+    for (const leaf of leaves) {
+      if (leaf.length < 3 || seen.has(leaf)) continue;
+      seen.add(leaf);
+      const leafHit = findSensitiveMatch(leaf);
+      if (leafHit) return leafHit;
+    }
+  }
+  return null;
+}
 
 const SIBLING_CREW_STORE_FILES = Object.freeze(
   Object.entries(CREW_STORE_FILES).reduce((acc, [id, file]) => {
@@ -50,15 +526,32 @@ function writeAtomicSync(targetFile, content, options) {
 
 function sanitizeText(str, maxLen = 160) {
   if (typeof str !== 'string') return '';
-  SENSITIVE_TEXT.lastIndex = 0;
-  const cleaned = str
-    .replace(SENSITIVE_TEXT, '[redacted]')
+  let work = stripInvisibleChars(str);
+  if (findSensitiveMatch(work)) {
+    work = normalizeUnicode(decodeJsonEscapes(work, false));
+    work = work.replace(new RegExp(BASE64_SPAN_RE.source, 'g'), (span) => {
+      for (const cand of collectBase64Subtokens(span)) {
+        const dec = decodeBase64Text(cand);
+        if (dec && findSensitiveMatch(dec)) return '[redacted]';
+      }
+      return span;
+    });
+    if (work.includes('%')) {
+      work = work.replace(/\S+/g, (tok) => {
+        if (!tok.includes('%')) return tok;
+        const dec = decodeUrlPercent(tok);
+        return dec !== tok && findSensitiveMatch(dec) ? '[redacted]' : tok;
+      });
+    }
+    SENSITIVE_TEXT.lastIndex = 0;
+    work = work.replace(SENSITIVE_TEXT, '[redacted]');
+    SENSITIVE_TEXT.lastIndex = 0;
+  }
+  return work
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim()
     .slice(0, maxLen);
-  SENSITIVE_TEXT.lastIndex = 0;
-  return cleaned;
 }
 
 function sanitizeSlug(value, fallback = '', maxLen = 64) {
@@ -73,14 +566,9 @@ function sanitizeSlug(value, fallback = '', maxLen = 64) {
 
 function sanitizeRelPath(value, maxLen = 120) {
   if (typeof value !== 'string') return '';
-  const trimmed = value.trim();
+  const trimmed = stripInvisibleChars(value).trim();
   if (!trimmed) return '';
-  SENSITIVE_TEXT.lastIndex = 0;
-  if (SENSITIVE_TEXT.test(trimmed)) {
-    SENSITIVE_TEXT.lastIndex = 0;
-    return '';
-  }
-  SENSITIVE_TEXT.lastIndex = 0;
+  if (findSensitiveMatch(trimmed)) return '';
   if (/\.\.|%[0-9a-fA-F]{2}|\0/.test(trimmed)) return '';
   const norm = path.posix.normalize(trimmed.replace(/\\/g, '/'));
   if (!norm || norm === '.' || norm.startsWith('/') || norm.startsWith('..')) return '';
@@ -169,13 +657,8 @@ function sanitizeInfrasmithConfig(cfg = {}) {
   const allowedDeployTargets = [];
   for (const t of rawTargets) {
     if (allowedDeployTargets.length >= 32) break;
-    const str = String(t || '').trim();
-    SENSITIVE_TEXT.lastIndex = 0;
-    if (!str || SENSITIVE_TEXT.test(str)) {
-      SENSITIVE_TEXT.lastIndex = 0;
-      continue;
-    }
-    SENSITIVE_TEXT.lastIndex = 0;
+    const str = stripInvisibleChars(String(t || '')).trim();
+    if (!str || findSensitiveMatch(str)) continue;
     const slug = sanitizeSlug(str, '', 64);
     if (slug && !allowedDeployTargets.includes(slug)) {
       allowedDeployTargets.push(slug);
@@ -230,6 +713,9 @@ function sanitizeInfrasmithConfig(cfg = {}) {
 function checkInfrasmithJson(rawText) {
   const raw = String(rawText || '');
   if (!raw.trim()) return 'empty .infrasmith.json';
+  if (Buffer.byteLength(raw, 'utf8') > MAX_GUARD_INPUT_BYTES) {
+    return `.infrasmith.json exceeds maximum guarded size (${MAX_GUARD_INPUT_BYTES} bytes)`;
+  }
   if (raw.includes('\r')) {
     return 'CRLF (\\r) line endings are forbidden in .infrasmith.json — use LF-only (\\n)';
   }
@@ -242,11 +728,9 @@ function checkInfrasmithJson(rawText) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return '.infrasmith.json must be a JSON object';
   }
-  SENSITIVE_TEXT.lastIndex = 0;
-  const match = SENSITIVE_TEXT.exec(raw);
-  SENSITIVE_TEXT.lastIndex = 0;
-  if (match) {
-    return `sensitive value or absolute path/URL ("${match[0].slice(0, 24)}...") in .infrasmith.json. Store only sanitized repo-relative paths, target slugs, and FinOps/SLO bounds`;
+  const hit = findSensitiveInJson(raw, parsed);
+  if (hit) {
+    return `sensitive ${hit.kind} detected (${hit.view} view) in .infrasmith.json. Store only sanitized repo-relative paths, target slugs, and FinOps/SLO bounds`;
   }
   return null;
 }
@@ -254,14 +738,15 @@ function checkInfrasmithJson(rawText) {
 function checkCrewStoreJson(rawText, fileName = '') {
   const raw = String(rawText || '');
   if (!raw.trim()) return 'empty crew store file';
+  if (Buffer.byteLength(raw, 'utf8') > MAX_GUARD_INPUT_BYTES) {
+    return `crew store payload exceeds maximum guarded size (${MAX_GUARD_INPUT_BYTES} bytes)`;
+  }
   if (raw.includes('\r')) {
     return 'CRLF (\\r) line endings are forbidden in Crew JSON/JSONL stores — use LF-only (\\n)';
   }
-  SENSITIVE_TEXT.lastIndex = 0;
-  const match = SENSITIVE_TEXT.exec(raw);
-  SENSITIVE_TEXT.lastIndex = 0;
-  if (match) {
-    return `contains sensitive URL, IP, UNC path, email, secret, or absolute local path ("${match[0].slice(0, 24)}...")`;
+  const rawHit = findSensitiveMatch(raw);
+  if (rawHit) {
+    return `contains sensitive ${rawHit.kind} (${rawHit.view} view)`;
   }
 
   if (String(fileName).toLowerCase().endsWith('.jsonl')) {
@@ -282,6 +767,10 @@ function checkCrewStoreJson(rawText, fileName = '') {
       if (!row || typeof row !== 'object' || Array.isArray(row)) {
         return `JSONL line ${i + 1} must be a JSON object`;
       }
+      const rowHit = findSensitiveInJson(line, row);
+      if (rowHit) {
+        return `JSONL line ${i + 1} contains sensitive ${rowHit.kind} (${rowHit.view} view)`;
+      }
     }
     return null;
   }
@@ -294,6 +783,10 @@ function checkCrewStoreJson(rawText, fileName = '') {
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return 'root must be a JSON object';
+  }
+  const parsedHit = findSensitiveInJson(raw, parsed);
+  if (parsedHit) {
+    return `contains sensitive ${parsedHit.kind} (${parsedHit.view} view)`;
   }
   return null;
 }
@@ -656,33 +1149,40 @@ function readVibesHotspots(root = process.cwd()) {
 }
 
 function formatInfrasmithContext(root = process.cwd(), env = process.env, opts = {}) {
-  const cfg = readInfrasmithConfig(root, env) || sanitizeInfrasmithConfig({});
+  const existing = readInfrasmithConfig(root, env);
   const spark = readSparkConfigSummary(root);
   const vibes = readVibesHotspots(root);
 
   const lines = [];
-  lines.push(
-    `[InfraSmith Store Digest] persona=${cfg.persona} (${personaDisplayName(cfg.persona)}) | theme=${cfg.themePosture} | shared=${cfg.shared ? 'git' : 'local'}`
-  );
-  lines.push(
-    `Enclave: posture=${cfg.enclavePosture} id=${cfg.enclaveId} | allowedTargets=${cfg.allowedDeployTargets.slice(0, 6).join(',')}`
-  );
-  lines.push(
-    `FinOps: cap=$${cfg.finopsCapUsd}/mo | DomainCraft: train<=$${cfg.domaincraftCeilings.maxTrainingBudgetUsd} disk<=${cfg.domaincraftCeilings.maxDiskGb}GB jobs<=${cfg.domaincraftCeilings.maxConcurrentTrainJobs} stdout<=${cfg.domaincraftCeilings.maxToolStdoutTokens}tok safeWeights=${cfg.domaincraftCeilings.requireSafeWeightsOnly ? 'on' : 'off'}`
-  );
-  lines.push(
-    `SLO: avail=${cfg.sloTargets.availabilityPct}% p95<=${cfg.sloTargets.p95LatencyMs}ms rollback<=${cfg.sloTargets.rollbackSloSeconds}s | IAM audit: wildcards=${cfg.iamAudit.wildcardsFound} staticKeys=${cfg.iamAudit.staticKeysFound} clickopsDrift=${cfg.iamAudit.clickopsDriftCount}`
-  );
-
-  if (cfg.pipelines.length > 0) {
-    const passed = cfg.pipelines.filter((p) => p.lastDrillStatus === 'passed').length;
-    const sample = cfg.pipelines
-      .slice(0, 4)
-      .map((p) => `${p.service}(${p.strategy},${p.lastDrillStatus},$${p.finopsCapMonthlyUsd})`)
-      .join(', ');
-    lines.push(`Pipelines: ${cfg.pipelines.length} total (${passed} rollback-verified) — ${sample}`);
+  if (!existing) {
+    lines.push(
+      'InfraSmith Store: uninitialized (commercial, cap=$250/mo; /infrasmith enclave|cap|persona)'
+    );
   } else {
-    lines.push('Pipelines: 0 registered (verify IaC plan, live probe & <60s rollback before first cutover)');
+    const cfg = existing;
+    lines.push(
+      `[InfraSmith Store Digest] persona=${cfg.persona} (${personaDisplayName(cfg.persona)}) | theme=${cfg.themePosture} | shared=${cfg.shared ? 'git' : 'local'}`
+    );
+    lines.push(
+      `Enclave: posture=${cfg.enclavePosture} id=${cfg.enclaveId} | allowedTargets=${cfg.allowedDeployTargets.slice(0, 6).join(',')}`
+    );
+    lines.push(
+      `FinOps: cap=$${cfg.finopsCapUsd}/mo | DomainCraft: train<=$${cfg.domaincraftCeilings.maxTrainingBudgetUsd} disk<=${cfg.domaincraftCeilings.maxDiskGb}GB jobs<=${cfg.domaincraftCeilings.maxConcurrentTrainJobs} stdout<=${cfg.domaincraftCeilings.maxToolStdoutTokens}tok safeWeights=${cfg.domaincraftCeilings.requireSafeWeightsOnly ? 'on' : 'off'}`
+    );
+    lines.push(
+      `SLO: avail=${cfg.sloTargets.availabilityPct}% p95<=${cfg.sloTargets.p95LatencyMs}ms rollback<=${cfg.sloTargets.rollbackSloSeconds}s | IAM audit: wildcards=${cfg.iamAudit.wildcardsFound} staticKeys=${cfg.iamAudit.staticKeysFound} clickopsDrift=${cfg.iamAudit.clickopsDriftCount}`
+    );
+
+    if (cfg.pipelines.length > 0) {
+      const passed = cfg.pipelines.filter((p) => p.lastDrillStatus === 'passed').length;
+      const sample = cfg.pipelines
+        .slice(0, 4)
+        .map((p) => `${p.service}(${p.strategy},${p.lastDrillStatus},$${p.finopsCapMonthlyUsd})`)
+        .join(', ');
+      lines.push(`Pipelines: ${cfg.pipelines.length} total (${passed} rollback-verified) — ${sample}`);
+    } else {
+      lines.push('Pipelines: 0 registered (verify IaC plan, live probe & <60s rollback before first cutover)');
+    }
   }
 
   if (spark.found) {
@@ -713,8 +1213,18 @@ module.exports = {
   MAX_JSONL_LINE_BYTES,
   MAX_DIGEST_TOKENS,
   MAX_DIGEST_CHARS,
+  MAX_GUARD_INPUT_BYTES,
   SENSITIVE_TEXT,
   SIBLING_CREW_STORE_FILES,
+  stripInvisibleChars,
+  normalizeUnicode,
+  decodeJsonEscapes,
+  decodeUrlPercent,
+  decodeBase64Text,
+  extractBase64DecodedViews,
+  buildInspectionViews,
+  findSensitiveMatch,
+  findSensitiveInJson,
   writeAtomicSync,
   sanitizeText,
   sanitizeInfrasmithConfig,

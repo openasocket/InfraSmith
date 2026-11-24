@@ -16,8 +16,12 @@ const { readInput, readLevel, recordGuardBlock, emitDeny } = require('./lib');
 const {
   SIBLING_CREW_STORE_FILES,
   INFRASMITH_STORE_FILE,
-  SENSITIVE_TEXT,
   MAX_JSONL_LINE_BYTES,
+  stripInvisibleChars,
+  normalizeUnicode,
+  decodeJsonEscapes,
+  buildInspectionViews,
+  findSensitiveMatch,
   readInfrasmithConfig,
   sanitizeInfrasmithConfig,
   checkInfrasmithJson,
@@ -37,14 +41,14 @@ const {
 
 const SECRETS = [
   ['private key', /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/],
-  ['AWS access key', /\b(?:AKIA|ASIA)(?![A-Z0-9]*EXAMPLE)[A-Z0-9]{16}\b/],
-  ['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b/],
-  ['Slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
-  ['Stripe live key', /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}/],
-  ['Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/],
-  ['Anthropic API key', /\bsk-ant-[A-Za-z0-9_-]{20,}/],
-  ['OpenAI API key', /\bsk-(?:proj-[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]*T3BlbkFJ[A-Za-z0-9_-]+)/],
-  ['npm token', /\bnpm_[A-Za-z0-9]{36}\b/],
+  ['AWS access key', /\b(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|APKA|AROA|ASCA)(?![A-Z0-9]*EXAMPLE)[A-Z0-9]{16}\b/],
+  ['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/],
+  ['Slack token', /\b(?:xox[abpors]-[A-Za-z0-9-]{10,}|xapp-\d-[A-Za-z0-9-]{10,})\b/],
+  ['Stripe live key', /\b(?:(?:sk|rk)_live_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,})\b/],
+  ['Google API key', /\b(?:AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{20,})\b/],
+  ['Anthropic API key', /\bsk-ant-(?:api\d{2}-)?[A-Za-z0-9_-]{16,}\b/],
+  ['OpenAI API key', /\bsk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{20,}\b/],
+  ['npm token', /\bnpm_[A-Za-z0-9]{20,}\b/],
 ];
 
 const GENERIC_SECRET =
@@ -104,7 +108,14 @@ function lineOf(text, index) {
 }
 
 function normalizePosix(p) {
-  return path.posix.normalize(String(p || '').replace(/\\/g, '/').trim());
+  return path.posix.normalize(stripInvisibleChars(String(p || '')).replace(/\\/g, '/').trim());
+}
+
+function extractFilePath(i) {
+  const obj = i || {};
+  return String(
+    obj.file_path || obj.notebook_path || obj.path || obj.filePath || obj.target_file || ''
+  );
 }
 
 function normalizeShellPaths(cmd) {
@@ -196,13 +207,13 @@ function findVibesTamper(tool, input) {
   const i = input || {};
   if (tool === 'Bash') {
     const rawCmd = String(i.command || '');
-    const normCmd = normalizeShellPaths(rawCmd);
+    const normCmd = normalizeShellPaths(stripInvisibleChars(rawCmd));
     const m = VIBES_TAMPER_SHELL_RE.exec(normCmd);
     if (m) return { where: 'this command', line: lineOf(normCmd, m.index) };
     return null;
   }
   if (FILE_MUTATION_TOOLS.has(tool)) {
-    const rawPath = String(i.file_path || i.notebook_path || '');
+    const rawPath = extractFilePath(i);
     if (!rawPath) return null;
     const norm = normalizePosix(rawPath);
     if (VIBES_PATH_RE.test(norm)) {
@@ -216,7 +227,7 @@ function findCrewStoreTamper(tool, input) {
   const i = input || {};
   if (tool === 'Bash') {
     const rawCmd = String(i.command || '');
-    const normCmd = normalizeShellPaths(rawCmd);
+    const normCmd = normalizeShellPaths(stripInvisibleChars(rawCmd));
     const m = CREW_STORE_SHELL_RE.exec(normCmd);
     if (m) {
       const storeMatch = m[0].match(CREW_STORE_BASENAME_RE);
@@ -229,7 +240,7 @@ function findCrewStoreTamper(tool, input) {
     return null;
   }
   if (FILE_MUTATION_TOOLS.has(tool)) {
-    const rawPath = String(i.file_path || i.notebook_path || '');
+    const rawPath = extractFilePath(i);
     if (!rawPath) return null;
     const norm = normalizePosix(rawPath);
     if (CREW_STORE_PATH_RE.test(norm)) {
@@ -247,13 +258,13 @@ function findGoldenEvalTamper(tool, input) {
   const i = input || {};
   if (tool === 'Bash') {
     const rawCmd = String(i.command || '');
-    const normCmd = normalizeShellPaths(rawCmd);
+    const normCmd = normalizeShellPaths(stripInvisibleChars(rawCmd));
     const m = GOLDEN_EVAL_SHELL_RE.exec(normCmd);
     if (m) return { where: 'this command', line: lineOf(normCmd, m.index) };
     return null;
   }
   if (FILE_MUTATION_TOOLS.has(tool)) {
-    const rawPath = String(i.file_path || i.notebook_path || '');
+    const rawPath = extractFilePath(i);
     if (!rawPath) return null;
     const norm = normalizePosix(rawPath);
     if (GOLDEN_EVAL_PATH_RE.test(norm)) {
@@ -268,9 +279,10 @@ function findMemoryPoisoningAttempt(tool, input) {
   if (tool === 'Bash') {
     const rawCmd = String(i.command || '');
     if (!rawCmd) return null;
-    const normCmd = normalizeShellPaths(rawCmd);
+    const normCmd = normalizeShellPaths(stripInvisibleChars(rawCmd));
     if (!PROTECTED_MEMORY_SHELL_RE.test(normCmd)) return null;
-    const untrusted = UNTRUSTED_MEMORY_PAYLOAD_RE.exec(rawCmd);
+    const decoded = normalizeUnicode(decodeJsonEscapes(stripInvisibleChars(rawCmd), true));
+    const untrusted = UNTRUSTED_MEMORY_PAYLOAD_RE.exec(rawCmd) || UNTRUSTED_MEMORY_PAYLOAD_RE.exec(decoded);
     if (untrusted) {
       return {
         bucket: /learned-skills/i.test(normCmd) ? 'learned-skills' : 'preferences',
@@ -281,12 +293,13 @@ function findMemoryPoisoningAttempt(tool, input) {
     return null;
   }
   if (FILE_MUTATION_TOOLS.has(tool)) {
-    const rawPath = String(i.file_path || i.notebook_path || '');
+    const rawPath = extractFilePath(i);
     if (!rawPath) return null;
     const norm = normalizePosix(rawPath);
     if (!PROTECTED_MEMORY_PATH_RE.test(norm)) return null;
     const text = String(payload(tool, i) || '');
-    const untrusted = UNTRUSTED_MEMORY_PAYLOAD_RE.exec(text);
+    const decoded = normalizeUnicode(decodeJsonEscapes(stripInvisibleChars(text), true));
+    const untrusted = UNTRUSTED_MEMORY_PAYLOAD_RE.exec(text) || UNTRUSTED_MEMORY_PAYLOAD_RE.exec(decoded);
     if (untrusted) {
       return {
         bucket: /learned-skills/i.test(norm) ? 'learned-skills' : 'preferences',
@@ -301,14 +314,33 @@ function findMemoryPoisoningAttempt(tool, input) {
 function findSecret(text, level) {
   const s = String(text || '');
   if (!s) return null;
+
+  // Scan raw input in full first so exact line numbers are reported even for large files.
   for (const [kind, re] of SECRETS) {
     const m = re.exec(s);
-    if (m) return { kind, line: lineOf(s, m.index) };
+    if (m) return { kind, line: lineOf(s, m.index), view: 'raw' };
   }
   if (level === 'paranoid') {
     const m = GENERIC_SECRET.exec(s);
     if (m && !PLACEHOLDER.test(m[1])) {
-      return { kind: 'credential assigned a literal value', line: lineOf(s, m.index) };
+      return { kind: 'credential assigned a literal value', line: lineOf(s, m.index), view: 'raw' };
+    }
+  }
+
+  // Multi-view RT-GATE-01 de-obfuscation scan (zero-width/bidi, NFKC, JSON \uXXXX/\xXX, URL, Base64).
+  const views = buildInspectionViews(s);
+  for (const { view, text: viewText } of views) {
+    if (view === 'raw') continue;
+    for (const [kind, re] of SECRETS) {
+      if (re.test(viewText)) {
+        return { kind: `${kind} (${view} view)`, line: 1, view };
+      }
+    }
+    if (level === 'paranoid') {
+      const m = GENERIC_SECRET.exec(viewText);
+      if (m && !PLACEHOLDER.test(m[1])) {
+        return { kind: `credential assigned a literal value (${view} view)`, line: 1, view };
+      }
     }
   }
   return null;
@@ -349,7 +381,7 @@ function resolveActiveConfig(input, opts = {}) {
   const candidates = [];
   if (opts && opts.cwd) candidates.push(opts.cwd);
   if (i.cwd) candidates.push(i.cwd);
-  const rawFile = String(i.file_path || i.notebook_path || '');
+  const rawFile = extractFilePath(i);
   const detectedRoot = findConfigRootFromPath(rawFile);
   if (detectedRoot) candidates.push(detectedRoot);
   candidates.push(process.cwd());
@@ -365,11 +397,9 @@ function checkPartialEditStore(text, isJsonl) {
   if (text.includes('\r')) {
     return 'CRLF (\\r) line endings are forbidden — use LF-only (\\n)';
   }
-  SENSITIVE_TEXT.lastIndex = 0;
-  const sens = SENSITIVE_TEXT.exec(text);
-  SENSITIVE_TEXT.lastIndex = 0;
-  if (sens) {
-    return `contains sensitive URL, IP, UNC path, email, secret, or absolute local path ("${sens[0].slice(0, 24)}...")`;
+  const hit = findSensitiveMatch(text);
+  if (hit) {
+    return `contains sensitive ${hit.kind} (${hit.view} view)`;
   }
   if (isJsonl) {
     const lines = text.split('\n');
@@ -395,7 +425,7 @@ function check(tool, input, level, opts = {}) {
   if (level !== 'full' && level !== 'paranoid') return null;
 
   const i = input || {};
-  const rawFilePath = FILE_MUTATION_TOOLS.has(tool) ? String(i.file_path || i.notebook_path || '') : '';
+  const rawFilePath = FILE_MUTATION_TOOLS.has(tool) ? extractFilePath(i) : '';
   const normFilePath = rawFilePath ? normalizePosix(rawFilePath) : '';
   const where = tool === 'Bash' ? 'this command' : rawFilePath || 'this file';
 
@@ -613,9 +643,12 @@ if (require.main === module) {
     if (process.env.INFRASMITH_GUARD === '0') return;
     const input = await readInput();
     const cwd = input.cwd || process.cwd();
-    const reason = check(input.tool_name, input.tool_input, readLevel(input.session_id), { cwd });
+    const sessionId = input.session_id || input.sessionId;
+    const toolName = input.tool_name || input.toolName;
+    const toolInput = input.tool_input || input.toolInput;
+    const reason = check(toolName, toolInput, readLevel(sessionId), { cwd });
     if (reason) {
-      recordGuardBlock(input.session_id, classifyBlockKind(reason), cwd);
+      recordGuardBlock(sessionId, classifyBlockKind(reason), cwd);
       emitDeny(reason);
     }
   })().finally(() => setTimeout(() => process.exit(0), 0));
