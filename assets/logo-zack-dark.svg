@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" width="640" height="160" role="img" aria-label="InfraSmith ZERO-DOWNTIME ZACK · SHIP &amp; RUN SRE">
+  <defs>
+    <linearGradient id="is-logo-dark-zack-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1117"/>
+      <stop offset="100%" stop-color="#06090D"/>
+    </linearGradient>
+    <linearGradient id="is-logo-dark-zack-accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22C55E"/>
+      <stop offset="55%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <pattern id="is-logo-dark-zack-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#182433" stroke-width="0.8" opacity="0.65"/>
+    </pattern>
+  </defs>
+  <rect x="2" y="2" width="636" height="156" rx="18" fill="url(#is-logo-dark-zack-bg)" stroke="#1E2D3D" stroke-width="2"/>
+  <rect x="3" y="3" width="634" height="154" rx="17" fill="url(#is-logo-dark-zack-grid)"/>
+  <rect x="20" y="16" width="600" height="3" rx="1.5" fill="url(#is-logo-dark-zack-accent)"/>
+  <!-- Left NOC Crest Emblem -->
+  <g transform="translate(30, 32)">
+    <rect x="0" y="0" width="96" height="96" rx="20" fill="#101824" stroke="#1E2D3D" stroke-width="1.8"/>
+    <polygon points="48,10 81,29 81,67 48,86 15,67 15,29" fill="none" stroke="#22C55E" stroke-width="2.4"/>
+    <polygon points="48,18 74,33 74,63 48,78 22,63 22,33" fill="none" stroke="#38BDF8" stroke-width="1.2" opacity="0.75"/>
+    <polyline points="20,52 33,52 39,35 47,65 55,41 61,52 76,52" fill="none" stroke="#22C55E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="76" cy="52" r="3.2" fill="#22C55E"/>
+    <g transform="translate(58, 13) scale(0.95)">
+      <path d="M12 1 C13.5 8.5 15.5 10.5 21.5 12 C15.5 13.5 13.5 15.5 12 23 C10.5 15.5 8.5 13.5 2.5 12 C8.5 10.5 10.5 8.5 12 1 Z" fill="#F59E0B"/>
+    </g>
+  </g>
+  <!-- Didot House Wordmark & Telemetry Readout -->
+  <text x="148" y="79" font-family="Didot, 'Bodoni MT', 'Playfair Display', Georgia, serif" font-size="48" font-weight="700" letter-spacing="1.2" fill="#F8FAFC">InfraSmith</text>
+  <g transform="translate(396, 44) scale(0.85)">
+    <path d="M12 1 C13.5 8.5 15.5 10.5 21.5 12 C15.5 13.5 13.5 15.5 12 23 C10.5 15.5 8.5 13.5 2.5 12 C8.5 10.5 10.5 8.5 12 1 Z" fill="#F59E0B"/>
+  </g>
+  <text x="424" y="62" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="18" font-weight="700" letter-spacing="1.6" fill="#94A3B8">Crew</text>
+  <rect x="478" y="45" width="136" height="22" rx="11" fill="#101824" stroke="#22C55E" stroke-width="1.2"/>
+  <circle cx="493" cy="56" r="4" fill="#22C55E"/>
+  <text x="504" y="60" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#F8FAFC">ZACK · PROBE GREEN</text>
+  <text x="150" y="106" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" letter-spacing="1.4" fill="#38BDF8">ZERO-DOWNTIME ZACK · SHIP &amp; RUN SRE</text>
+  <text x="150" y="131" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#94A3B8">IAC 0-DRIFT · ROLLBACK &lt;60S · FINOPS CAPPED</text>
+</svg>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 44" width="360" height="44" role="img" aria-label="InfraSmith IAC · ROLLBACK · FINOPS">
+  <rect x="1" y="1" width="358" height="42" rx="10" fill="#06090D" stroke="#1E2D3D" stroke-width="1.6"/>
+  <rect x="2" y="2" width="166" height="40" rx="9" fill="#0B1117"/>
+  <line x1="168" y1="6" x2="168" y2="38" stroke="#1E2D3D" stroke-width="1.2"/>
+  <circle cx="18" cy="22" r="5" fill="#22C55E"/>
+  <g transform="translate(26, 13) scale(0.72)">
+    <path d="M12 1 C13.5 8.5 15.5 10.5 21.5 12 C15.5 13.5 13.5 15.5 12 23 C10.5 15.5 8.5 13.5 2.5 12 C8.5 10.5 10.5 8.5 12 1 Z" fill="#F59E0B"/>
+  </g>
+  <text x="48" y="26.5" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="14.5" font-weight="700" fill="#F8FAFC">InfraSmith</text>
+  <text x="180" y="26" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="#38BDF8">IAC · ROLLBACK · FINOPS</text>
+</svg>
