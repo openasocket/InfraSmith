@@ -1,0 +1,6 @@
+{
+  "name": "infrasmith-pi-extension",
+  "private": true,
+  "type": "module",
+  "main": "./index.js"
+}
