@@ -9,6 +9,7 @@ description: >
   "/infrasmith-memory", "/infrasmith memory", "inspect memory", "pin memory",
   or "forget memory".
 argument-hint: "[inspect|pin <id>|unpin <id>|edit <id> <summary>|forget <id>|reset]"
+disable-model-invocation: true
 ---
 
 # InfraSmith 3-Tier Memory Inspector (`/infrasmith-memory`)

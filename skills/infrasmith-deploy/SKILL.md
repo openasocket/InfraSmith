@@ -12,6 +12,7 @@ description: >
   (INV-DC-10), and [CREW-SYNC] untrusted ingress framing (RT-GATE-16). Use for
   "/infrasmith-deploy", "deploy safely", "rollback drill", or "check enclave".
 argument-hint: "[service-or-environment]"
+disable-model-invocation: true
 ---
 
 # InfraSmith Zero-Downtime Rollouts, Verbatim Rollback Proof & Enclave Locks (`/infrasmith-deploy`)

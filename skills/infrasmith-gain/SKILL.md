@@ -8,6 +8,7 @@ description: >
   proposals, VIBES .ai-audit/ PRISM/DSSE status, and quick link to
   /infrasmith-memory. Use for "/infrasmith-gain", "infrasmith stats",
   "sre telemetry", or "what has infrasmith blocked".
+disable-model-invocation: true
 ---
 
 # InfraSmith Gain (`/infrasmith-gain` — SRE & Reliability Telemetry)
