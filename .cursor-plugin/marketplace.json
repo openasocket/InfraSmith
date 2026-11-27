@@ -1,0 +1,17 @@
+{
+  "name": "infrasmith",
+  "owner": {
+    "name": "infrasmith contributors"
+  },
+  "metadata": {
+    "description": "Every deployment should be reproducible from versioned IaC, observable with a verified 1-click rollback, hard-capped on cloud spend, and locked to compliant enclaves before a single packet shifts to production.",
+    "version": "0.1.1"
+  },
+  "plugins": [
+    {
+      "name": "infrasmith",
+      "source": "./",
+      "description": "Every deployment should be reproducible from versioned IaC, observable with a verified 1-click rollback, hard-capped on cloud spend, and locked to compliant enclaves before a single packet shifts to production."
+    }
+  ]
+}

@@ -33,6 +33,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { syncCursorHarness, mergeCursorHooksJson } = require('./cursor-sync');
 const {
   MAX_DESCRIPTOR_BYTES,
   resolveCrewConfigDir,
@@ -94,6 +95,8 @@ const SYNC_ITEMS = [
   'plugin.json',
   'gemini-extension.json',
   '.claude-plugin',
+  '.cursor-plugin',
+  'rules',
   '.codex-plugin',
   '.github',
   '.grok-plugin',
@@ -1304,6 +1307,7 @@ function syncAllHarnesses(options = {}) {
     syncAntigravity(bins.agy, home, version, opts),
     syncGeminiCli(bins.gemini, home, version, opts),
     ...syncPiAndOpenCode(bins, home, version, opts),
+    syncCursorHarness({ rootDir: ROOT, pluginId: 'infrasmith', version, env, home, dryRun, syncItems: SYNC_ITEMS }),
   ];
 
   return {
@@ -1384,6 +1388,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  syncCursorHarness,
+  mergeCursorHooksJson,
   PLUGIN_ID,
   REPO_SLUG,
   SYNC_ITEMS,
