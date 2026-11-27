@@ -13,6 +13,7 @@ description: >
   "infrasmith", "zack", "zoe", "ops", "deploy this", "audit IaC", or "check
   rollback". Levels: lite, full (default), paranoid, off.
 argument-hint: "[lite|full|paranoid|off|persona zack|zoe|enclave <posture>|cap <usd>|share on|off|memory|crew]"
+disable-model-invocation: true
 ---
 
 # InfraSmith (`Zero-Downtime Zack` / `Zero-Downtime Zoe`)

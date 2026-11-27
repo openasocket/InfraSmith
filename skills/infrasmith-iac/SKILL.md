@@ -10,6 +10,7 @@ description: >
   DomainCraft Safe Weights Only (INV-DC-09). Use for "/infrasmith-iac",
   "audit IaC", "review terraform", "check IAM", or "verify model weights".
 argument-hint: "[target-iac-or-manifest-path]"
+disable-model-invocation: true
 ---
 
 # InfraSmith IaC, Worktree Isolation, IAM & Safe-Weights Hygiene (`/infrasmith-iac`)

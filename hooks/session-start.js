@@ -1,4 +1,5 @@
 'use strict';
+const _act = require('./activation');
 // SessionStart hook for InfraSmith (Zero-Downtime Zack / Zero-Downtime Zoe):
 // - Loads active level, alter-ego persona (zack|zoe), and enclaveId/enclavePosture
 // - Runs 13-persona detectCrewEnsemble('infrasmith', cwd) and adapts rules for Ensemble mode
@@ -15,6 +16,8 @@ const {
   rules,
   detectCrewEnsemble,
   formatEnsembleRules,
+  defaultLevel,
+  stateDir,
 } = require('./lib');
 const {
   readInfrasmithConfig,
@@ -86,6 +89,38 @@ async function main() {
 
 module.exports = { buildSessionContext };
 
-if (require.main === module) {
-  main().finally(() => setTimeout(() => process.exit(0), 0));
+
+async function _runActivatedSessionStart() {
+  const input = await readInput();
+  const sessionId = input.session_id || input.sessionId || '';
+  const cwd = input.cwd || process.cwd();
+  const sDir = typeof stateDir === 'function' ? stateDir(process.env) : null;
+  const act = _act.resolveActivation('infrasmith', sessionId, process.env, {
+    personaStateDir: sDir,
+    defaultLevelFn: typeof defaultLevel === 'function' ? defaultLevel : null,
+  });
+  if (!act.active) return;
+  try { writeLevel(sessionId, act.level, process.env); } catch { /* best-effort */ }
+  const ensembleInfo = detectCrewEnsemble('infrasmith', cwd, process.env);
+  if (act.mode === 'crew') {
+    if (ensembleInfo.isEnsembleLeader || (ensembleInfo.installedPeers && ensembleInfo.installedPeers.length <= 1)) {
+      const roster = _act.formatCrewRosterBanner(ensembleInfo, act.level);
+      if (roster) emitContext('SessionStart', roster);
+    }
+    return;
+  }
+  const text = buildSessionContext(input, { ...process.env, INFRASMITH_LEVEL: act.level });
+  _act.markHydrated('infrasmith', sessionId, sDir);
+  if (text) emitContext('SessionStart', text);
 }
+
+if (require.main === module) {
+  _runActivatedSessionStart()
+    .catch(() => {})
+    .finally(() => setTimeout(() => process.exit(0), 0));
+}
+
+module.exports.buildFullContext = function buildFullContext(input = {}, env = process.env, _ens = null, levelOverride = null) {
+  const e = levelOverride ? { ...(env || process.env), INFRASMITH_LEVEL: levelOverride } : (env || process.env);
+  return buildSessionContext(input, e);
+};

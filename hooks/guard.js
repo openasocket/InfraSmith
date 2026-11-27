@@ -1,4 +1,5 @@
 'use strict';
+const _act = require('./activation');
 // PreToolUse guard for InfraSmith (Zero-Downtime Zack / Zero-Downtime Zoe).
 //   full:     blocks VIBES .ai-audit/ tampering, Single-Owner Store violations (.crew.json + 12 sibling stores),
 //             DomainCraft evals/golden/ tampering (INV-DC-08), uncensored/invalid .infrasmith.json and
@@ -12,7 +13,9 @@
 
 const fs = require('fs');
 const path = require('path');
-const { readInput, readLevel, recordGuardBlock, emitDeny } = require('./lib');
+const { readInput, readLevel, recordGuardBlock, emitDeny,   stateDir,
+  defaultLevel,
+} = require('./lib');
 const { getSiblingStoreFiles } = require('./ensemble');
 const {
   SIBLING_CREW_STORE_FILES,
@@ -658,11 +661,18 @@ if (require.main === module) {
   (async () => {
     if (process.env.INFRASMITH_GUARD === '0') return;
     const input = await readInput();
+    const _sid = input.session_id || input.sessionId || '';
+    const _sDir = typeof stateDir === 'function' ? stateDir(process.env) : null;
+    const _actRes = _act.resolveActivation('infrasmith', _sid, process.env, {
+      personaStateDir: _sDir,
+      defaultLevelFn: typeof defaultLevel === 'function' ? defaultLevel : null,
+    });
+    if (!_actRes.active) return;
     const cwd = input.cwd || process.cwd();
     const sessionId = input.session_id || input.sessionId;
     const toolName = input.tool_name || input.toolName;
     const toolInput = input.tool_input || input.toolInput;
-    const reason = check(toolName, toolInput, readLevel(sessionId), { cwd });
+    const reason = check(toolName, toolInput, _actRes.level, { cwd });
     if (reason) {
       recordGuardBlock(sessionId, classifyBlockKind(reason), cwd);
       emitDeny(reason);

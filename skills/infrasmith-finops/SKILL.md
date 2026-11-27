@@ -13,6 +13,7 @@ description: >
   "/infrasmith-finops", "audit cloud spend", "check SLOs", "wire observability",
   or "configure crew spark".
 argument-hint: "[service-or-budget-target]"
+disable-model-invocation: true
 ---
 
 # InfraSmith Observability, SLOs, FinOps & Cost-Shaped Ops Tiering (`/infrasmith-finops`)
