@@ -564,6 +564,13 @@ function detectCrewEnsemble(selfId = 'infrasmith', cwd = process.cwd(), env = pr
     }
 
     // 9. Workspace single-owner store (cwd/.<id>.json)
+    // Cursor IDE / CLI (.cursor/plugins/<id> & .cursor/skills/<id>)
+    const _cursorBase = (safeEnv && safeEnv.CURSOR_CONFIG_DIR) ? path.resolve(String(safeEnv.CURSOR_CONFIG_DIR)) : path.join(home, '.cursor');
+    if (fs.existsSync(path.join(_cursorBase, 'plugins', id)) || fs.existsSync(path.join(_cursorBase, 'skills', id))) {
+      detected.add(id);
+      continue;
+    }
+
     if (cwd && safeExists(path.join(cwd, desc.storeFile))) {
       detected.add(id);
     }
