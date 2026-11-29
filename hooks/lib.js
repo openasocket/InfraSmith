@@ -13,6 +13,16 @@ const {
   detectCrewEnsemble,
   formatEnsembleRules,
 } = require('./ensemble');
+const {
+  VALID_TOOLING_MODES,
+  normalizeToolingMode,
+  resolveToolingIntegrationOptions,
+  probeToolingEnvironment,
+  evaluateRuntimeTooling,
+  formatShellCommand,
+  lazyLoadToolingPrompt,
+  formatToolingStatusContext,
+} = require('./tooling');
 
 const LEVELS = ['lite', 'full', 'paranoid'];
 const DEFAULT_LEVEL = 'full';
@@ -374,4 +384,12 @@ module.exports = {
   CREW_STORE_FILES,
   detectCrewEnsemble,
   formatEnsembleRules,
+  VALID_TOOLING_MODES,
+  normalizeToolingMode,
+  resolveToolingIntegrationOptions,
+  probeToolingEnvironment,
+  evaluateRuntimeTooling,
+  formatShellCommand,
+  lazyLoadToolingPrompt,
+  formatToolingStatusContext,
 };

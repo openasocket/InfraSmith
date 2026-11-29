@@ -7,5 +7,6 @@ dist/
 .env
 .env.*
 .sloptimize/
+/rustygraphify-out/
 .worktrees/
 worktrees/

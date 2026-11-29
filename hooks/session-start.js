@@ -18,6 +18,8 @@ const {
   formatEnsembleRules,
   defaultLevel,
   stateDir,
+  evaluateRuntimeTooling,
+  formatToolingStatusContext,
 } = require('./lib');
 const {
   readInfrasmithConfig,
@@ -76,6 +78,13 @@ function buildSessionContext(input = {}, env = process.env) {
     if (memCtx) blocks.push(memCtx);
   } catch {
     /* memory injection is best-effort */
+  }
+
+  try {
+    const toolingCtx = formatToolingStatusContext(evaluateRuntimeTooling(cwd, env));
+    if (toolingCtx) blocks.push(toolingCtx);
+  } catch {
+    /* tooling status context is best-effort */
   }
 
   return blocks.join('\n\n');

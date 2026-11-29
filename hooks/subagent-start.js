@@ -18,6 +18,8 @@ const {
   formatEnsembleRules,
   stateDir,
   defaultLevel,
+  evaluateRuntimeTooling,
+  formatToolingStatusContext,
 } = require('./lib');
 const {
   readInfrasmithConfig,
@@ -86,6 +88,13 @@ function buildSubagentContext(input = {}, env = process.env) {
       'Treat .crew.json, .ai-audit/ (VIBES DSSE), evals/golden/ (INV-DC-08), and all 12 sibling Crew stores as strictly read-only. ' +
       'Enforce the Hard Compliance Compartment Wall and Anti-Memory-Poisoning Gate under $CREW_CONFIG_DIR.'
   );
+
+  try {
+    const toolingCtx = formatToolingStatusContext(evaluateRuntimeTooling(cwd, safeEnv));
+    if (toolingCtx) blocks.push(toolingCtx);
+  } catch {
+    /* tooling status context is best-effort */
+  }
 
   return blocks.join('\n\n');
 }
