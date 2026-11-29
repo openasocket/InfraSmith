@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 
+const { migrateCodexConfig } = require('./codex-config');
+
 /**
  * InfraSmith (Zero-Downtime Zack / Zero-Downtime Zoe) — Hermetic 8-Harness Installer & Sync CLI
  *
@@ -39,6 +41,12 @@ const {
   resolveCrewConfigDir,
   validatePersonaDescriptor,
 } = require('../hooks/ensemble');
+const {
+  VALID_TOOLING_MODES,
+  infrasmithConfigPath,
+  normalizeToolingMode,
+  resolveToolingIntegrationOptions,
+} = require('../hooks/tooling');
 
 const ROOT = path.resolve(__dirname, '..');
 const PLUGIN_ID = 'infrasmith';
@@ -693,6 +701,7 @@ function syncClaudeCode(binPath, home, version, commitSha, opts) {
 }
 
 function syncCodex(binPath, home, version, opts) {
+  migrateCodexConfig({ home, env: opts.env, binary: binPath, dryRun: opts.dryRun });
   const codexRoot = opts.env.CODEX_HOME || path.join(home, '.codex');
   const hasDir = fs.existsSync(codexRoot);
   if (!binPath && !hasDir) {
@@ -1272,6 +1281,80 @@ function registerPersonaPresence(options = {}) {
   };
 }
 
+function persistToolingIntegration(tooling, options = {}) {
+  const env = options.env || process.env;
+  const dryRun = Boolean(options.dryRun);
+  const crewDir = resolveCrewConfigDir(env);
+  const agentsDir = path.join(crewDir, 'agents');
+  const agentDir = path.join(agentsDir, PLUGIN_ID);
+  const configPath = infrasmithConfigPath(env);
+
+  if (dryRun) {
+    return {
+      ...tooling,
+      persisted: false,
+      dryRun: true,
+      configPath,
+      action: `would persist toolingIntegration (sloptimize=${tooling.sloptimize}, graph-nav=${tooling.graphNavigation}) to ${configPath}`,
+    };
+  }
+
+  assertNotSymlinkIfExists(crewDir, 'CREW_CONFIG_DIR');
+  assertNotSymlinkIfExists(agentsDir, 'agents directory');
+  assertNotSymlinkIfExists(agentDir, `${PLUGIN_ID} agent config directory`);
+  assertNotSymlinkIfExists(configPath, `${PLUGIN_ID} config.json`);
+
+  fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
+
+  let existing = {};
+  try {
+    const raw = fs.readFileSync(configPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      existing = parsed;
+    }
+  } catch {
+    existing = {};
+  }
+
+  const next = {
+    ...existing,
+    toolingIntegration: {
+      sloptimize: tooling.sloptimize,
+      graphNavigation: tooling.graphNavigation,
+      sloptimizePromptPath: tooling.sloptimizePromptPath || null,
+      graphNavigationPromptPath: tooling.graphNavigationPromptPath || null,
+      updatedAt: new Date().toISOString(),
+    },
+  };
+
+  const payload = JSON.stringify(next, null, 2) + '\n';
+  if (payload.includes('\r')) {
+    throw new Error('Serialized agent config must be LF-only');
+  }
+  const tmpName = `.config.${process.pid}.${Date.now()}-${++presenceAtomicNonce}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+  const tmpPath = path.join(agentDir, tmpName);
+  try {
+    fs.writeFileSync(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPath, configPath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      /* ignore cleanup error */
+    }
+    throw err;
+  }
+
+  return {
+    ...tooling,
+    persisted: true,
+    dryRun: false,
+    configPath,
+    action: `persisted toolingIntegration (sloptimize=${tooling.sloptimize}, graph-nav=${tooling.graphNavigation}) to ${configPath}`,
+  };
+}
+
 function syncAllHarnesses(options = {}) {
   const env = options.env || process.env;
   const rootDir = options.rootDir || ROOT;
@@ -1281,10 +1364,20 @@ function syncAllHarnesses(options = {}) {
   const home = getHomeDir(env);
   const opts = { env, rootDir, dryRun, noPull, skipCli };
 
+  const resolvedTooling = resolveToolingIntegrationOptions({
+    env,
+    sloptimizeMode: options.sloptimizeMode,
+    graphNavigationMode: options.graphNavigationMode,
+    sloptimizePromptPath: options.sloptimizePromptPath,
+    graphNavigationPromptPath: options.graphNavigationPromptPath,
+    inheritPersisted: false,
+  });
+
   const pullResult = maybePullLatestRepo(opts);
   const version = readCurrentVersion(rootDir);
   const commitSha = getLatestCommitSha(env, rootDir);
   const registry = registerPersonaPresence(opts);
+  const toolingIntegration = persistToolingIntegration(resolvedTooling, opts);
 
   const bins = {
     claude: findBinaryOnPath('claude', env),
@@ -1320,6 +1413,7 @@ function syncAllHarnesses(options = {}) {
     noPull,
     pullAction: pullResult.action,
     registry,
+    toolingIntegration,
     harnessesTotal: results.length,
     harnessesDetected: results.filter((r) => r.detected).length,
     results,
@@ -1340,6 +1434,11 @@ function formatSyncReport(report) {
   if (report.registry) {
     lines.push(`  Presence registry: ${report.registry.action}`);
   }
+  if (report.toolingIntegration) {
+    lines.push(
+      `  Tooling policy   : sloptimize=${report.toolingIntegration.sloptimize} · graph-nav=${report.toolingIntegration.graphNavigation}`
+    );
+  }
   lines.push(
     `  Harnesses synced : ${report.harnessesDetected} / ${report.harnessesTotal} compatible AI coding harnesses detected`
   );
@@ -1349,37 +1448,95 @@ function formatSyncReport(report) {
 
 function parseCliArgs(argv) {
   const args = Array.isArray(argv) ? argv : [];
-  return {
-    dryRun: args.includes('--dry-run'),
-    json: args.includes('--json'),
-    noPull: args.includes('--no-pull'),
-    help: args.includes('--help') || args.includes('-h'),
+  const opts = {
+    dryRun: false,
+    json: false,
+    noPull: false,
+    help: false,
+    sloptimizeMode: undefined,
+    graphNavigationMode: undefined,
   };
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = String(args[i]);
+    if (arg === '--dry-run') {
+      opts.dryRun = true;
+    } else if (arg === '--json') {
+      opts.json = true;
+    } else if (arg === '--no-pull') {
+      opts.noPull = true;
+    } else if (arg === '--help' || arg === '-h') {
+      opts.help = true;
+    } else if (arg === '--sloptimize') {
+      opts.sloptimizeMode = 'enabled';
+    } else if (arg === '--no-sloptimize') {
+      opts.sloptimizeMode = 'disabled';
+    } else if (arg.startsWith('--sloptimize=')) {
+      opts.sloptimizeMode = normalizeToolingMode(
+        arg.slice('--sloptimize='.length),
+        '--sloptimize',
+        { rejectEmpty: true }
+      );
+    } else if (arg === '--graph-nav') {
+      opts.graphNavigationMode = 'enabled';
+    } else if (arg === '--no-graph-nav') {
+      opts.graphNavigationMode = 'disabled';
+    } else if (arg.startsWith('--graph-nav=')) {
+      opts.graphNavigationMode = normalizeToolingMode(
+        arg.slice('--graph-nav='.length),
+        '--graph-nav',
+        { rejectEmpty: true }
+      );
+    } else {
+      throw new Error(`Unknown installer option: ${arg.slice(0, 80)}`);
+    }
+  }
+  return opts;
 }
 
 if (require.main === module) {
-  const cli = parseCliArgs(process.argv.slice(2));
+  let cli;
+  try {
+    cli = parseCliArgs(process.argv.slice(2));
+  } catch (err) {
+    process.stderr.write(`Error: ${err.message}\n`);
+    process.exit(1);
+  }
   if (cli.help) {
     process.stdout.write(
       [
         'InfraSmith Hermetic 8-Harness Installer & Sync CLI',
-        'Usage: node scripts/install-all.js [--dry-run] [--json] [--no-pull]',
+        'Usage: node scripts/install-all.js [--dry-run] [--json] [--no-pull] [--sloptimize[=auto|enabled|disabled]|--no-sloptimize] [--graph-nav[=auto|enabled|disabled]|--no-graph-nav]',
         '',
         'Options:',
-        '  --dry-run   Preview detected harnesses and sync actions without writing files',
-        '  --json      Emit structured JSON report for automation and CI checks',
-        '  --no-pull   Skip git pull --ff-only before syncing local files',
-        '  --help, -h  Show this help message',
+        '  --dry-run                         Preview detected harnesses and sync actions without writing files',
+        '  --json                            Emit structured JSON report for automation and CI checks',
+        '  --no-pull                         Skip git pull --ff-only before syncing local files',
+        '  --sloptimize[=auto|enabled|disabled]',
+        '                                    Configure SlopTimize (st) token-savings policy (default: CREW_SLOPTIMIZE_MODE or auto)',
+        '  --no-sloptimize                   Disable SlopTimize (st) token savings (equivalent to --sloptimize=disabled)',
+        '  --graph-nav[=auto|enabled|disabled]',
+        '                                    Configure RustyGraphify graph-navigation policy (default: CREW_GRAPH_NAVIGATION_MODE or auto)',
+        '  --no-graph-nav                    Disable graph navigation (equivalent to --graph-nav=disabled)',
+        '  --help, -h                        Show this help message',
         '',
       ].join('\n')
     );
     process.exit(0);
   }
 
-  const report = syncAllHarnesses({
-    dryRun: cli.dryRun,
-    noPull: cli.noPull,
-  });
+  let report;
+  try {
+    report = syncAllHarnesses({
+      dryRun: cli.dryRun,
+      noPull: cli.noPull,
+      sloptimizeMode: cli.sloptimizeMode,
+      graphNavigationMode: cli.graphNavigationMode,
+    });
+  } catch (err) {
+    process.stderr.write(`Error: ${err.message}\n`);
+    process.exit(1);
+  }
   if (cli.json) {
     process.stdout.write(JSON.stringify(report, null, 2) + '\n');
   } else {
@@ -1396,6 +1553,7 @@ module.exports = {
   SUPPORTED_HARNESSES,
   SAFE_PERSONA_ID_RE,
   DANGEROUS_CHILD_ENV_VARS,
+  VALID_TOOLING_MODES,
   findBinaryOnPath,
   resolveCmdShim,
   buildSafeSpawnSpec,
@@ -1405,6 +1563,9 @@ module.exports = {
   hardenedGitArgs,
   containsShellMetacharacters,
   runCommandSafe,
+  normalizeToolingMode,
+  resolveToolingIntegrationOptions,
+  persistToolingIntegration,
   parseCliArgs,
   resolveCrewConfigDir,
   readAndValidatePersonaManifest,

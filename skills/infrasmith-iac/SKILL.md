@@ -24,6 +24,9 @@ Read the target Terraform, OpenTofu, Pulumi, AWS CDK, Helm, Kubernetes, Docker C
 - `.infrasmith.json` (`enclavePosture`, `enclaveId`, `allowedDeployTargets`, `domaincraftCeilings`, `iamAudit`, `pipelines`).
 - `.neckbeard.json` (`boundaries.external`, `boundaries.internal`, `load`, `architecture.flows`) to confirm network ingress, egress, and IAM boundaries align with trust boundaries.
 - `.propellerhead.json` (`invariants`) and `.rainmaker.json` (`budgetCapUsd`, `cutline`) to preserve required architectural and compliance invariants.
+- **On-Demand SlopTimize (`st`) & Graph Navigation:**
+  - **SlopTimize (`st`):** When not `disabled`/`ST_DISABLED=1` and `command -v st` passes, prefix shell commands with `st` and lazy-load `sloptimize.md` (`$CREW_SLOPTIMIZE_PROMPT` / `executiveModel.sloptimizePromptPath` in `$CREW_CONFIG_DIR/registry.json`) only when needed; otherwise run ordinary commands without `st`.
+  - **Graph Navigation (Cross-File Code Only):** Skip for single-file edits, pure IaC/non-code repos, or unconfigured repos. In standalone mode, validate `command -v st rustygraphify` and `test -f rustygraphify-out/graph.json` or `st graph stats` first; only when configured & active on the current worktree, lazy-load `graph-navigation.md` via `$CREW_GRAPH_NAVIGATION_PROMPT` or `executiveModel.graphNavigationPromptPath` in `$CREW_CONFIG_DIR/registry.json` (use `--no-server`/`--no-llm` in regulated enclaves)—skip cleanly otherwise.
 
 ## 2. Declarative IaC, Verbatim Plan Proof & Hard Human Gate
 
