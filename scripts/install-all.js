@@ -37,6 +37,12 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { syncCursorHarness, mergeCursorHooksJson } = require('./cursor-sync');
 const {
+  normalizeAntigravityMode,
+  resolveAntigravityMode,
+  applyAntigravityPluginMode,
+  syncAntigravityGlobalRule,
+} = require('./antigravity-mode');
+const {
   MAX_DESCRIPTOR_BYTES,
   resolveCrewConfigDir,
   validatePersonaDescriptor,
@@ -933,6 +939,7 @@ function syncGrok(binPath, home, version, commitSha, opts) {
 }
 
 function syncAntigravity(binPath, home, version, opts) {
+  const antigravityMode = opts.antigravityMode || 'skills';
   const agyPluginsRoot = path.join(home, '.gemini', 'config', 'plugins');
   const agyPluginDir = path.join(agyPluginsRoot, PLUGIN_ID);
   const hasDir = fs.existsSync(agyPluginsRoot);
@@ -951,7 +958,7 @@ function syncAntigravity(binPath, home, version, opts) {
       harness: 'Antigravity CLI',
       detected: true,
       binary: binPath || agyPluginDir,
-      action: `would sync ~/.gemini/config/plugins/${PLUGIN_ID} -> v${version}`,
+      action: `would sync ~/.gemini/config/plugins/${PLUGIN_ID} -> v${version} (mode=${antigravityMode})`,
     };
   }
 
@@ -963,6 +970,18 @@ function syncAntigravity(binPath, home, version, opts) {
   if (hasDir || fs.existsSync(path.join(home, '.gemini', 'config')) || binPath) {
     copyTreeFiltered(opts.rootDir, agyPluginDir);
     actions.push(`synced ~/.gemini/config/plugins/${PLUGIN_ID} -> v${version}`);
+  }
+  let agyPluginExists = false;
+  try {
+    fs.lstatSync(agyPluginDir);
+    agyPluginExists = true;
+  } catch {
+    agyPluginExists = false;
+  }
+  if (agyPluginExists) {
+    applyAntigravityPluginMode(agyPluginDir, antigravityMode);
+    syncAntigravityGlobalRule(home, antigravityMode);
+    actions.push(`mode=${antigravityMode}`);
   }
   return {
     id: 'antigravity',
@@ -1362,7 +1381,8 @@ function syncAllHarnesses(options = {}) {
   const noPull = Boolean(options.noPull);
   const skipCli = Boolean(options.skipCli);
   const home = getHomeDir(env);
-  const opts = { env, rootDir, dryRun, noPull, skipCli };
+  const antigravityMode = resolveAntigravityMode(options, env);
+  const opts = { env, rootDir, dryRun, noPull, skipCli, antigravityMode };
 
   const resolvedTooling = resolveToolingIntegrationOptions({
     env,
@@ -1412,6 +1432,7 @@ function syncAllHarnesses(options = {}) {
     dryRun,
     noPull,
     pullAction: pullResult.action,
+    antigravityMode,
     registry,
     toolingIntegration,
     harnessesTotal: results.length,
@@ -1439,6 +1460,11 @@ function formatSyncReport(report) {
       `  Tooling policy   : sloptimize=${report.toolingIntegration.sloptimize} · graph-nav=${report.toolingIntegration.graphNavigation}`
     );
   }
+  if (report.antigravityMode) {
+    lines.push(
+      `  Antigravity mode : ${report.antigravityMode} (${report.antigravityMode === 'skills' ? '1x default, plugin agents disabled' : '4x custom agents enabled'})`
+    );
+  }
   lines.push(
     `  Harnesses synced : ${report.harnessesDetected} / ${report.harnessesTotal} compatible AI coding harnesses detected`
   );
@@ -1455,6 +1481,7 @@ function parseCliArgs(argv) {
     help: false,
     sloptimizeMode: undefined,
     graphNavigationMode: undefined,
+    antigravityMode: undefined,
   };
 
   for (let i = 0; i < args.length; i += 1) {
@@ -1487,6 +1514,16 @@ function parseCliArgs(argv) {
         '--graph-nav',
         { rejectEmpty: true }
       );
+    } else if (arg === '--antigravity-skills') {
+      opts.antigravityMode = 'skills';
+    } else if (arg === '--antigravity-agents') {
+      opts.antigravityMode = 'agents';
+    } else if (arg.startsWith('--antigravity-mode=')) {
+      opts.antigravityMode = normalizeAntigravityMode(
+        arg.slice('--antigravity-mode='.length),
+        '--antigravity-mode',
+        { requireValue: true }
+      );
     } else {
       throw new Error(`Unknown installer option: ${arg.slice(0, 80)}`);
     }
@@ -1506,7 +1543,7 @@ if (require.main === module) {
     process.stdout.write(
       [
         'InfraSmith Hermetic 8-Harness Installer & Sync CLI',
-        'Usage: node scripts/install-all.js [--dry-run] [--json] [--no-pull] [--sloptimize[=auto|enabled|disabled]|--no-sloptimize] [--graph-nav[=auto|enabled|disabled]|--no-graph-nav]',
+        'Usage: node scripts/install-all.js [--dry-run] [--json] [--no-pull] [--sloptimize[=auto|enabled|disabled]|--no-sloptimize] [--graph-nav[=auto|enabled|disabled]|--no-graph-nav] [--antigravity-mode=<skills|agents>|--antigravity-skills|--antigravity-agents]',
         '',
         'Options:',
         '  --dry-run                         Preview detected harnesses and sync actions without writing files',
@@ -1518,6 +1555,10 @@ if (require.main === module) {
         '  --graph-nav[=auto|enabled|disabled]',
         '                                    Configure RustyGraphify graph-navigation policy (default: CREW_GRAPH_NAVIGATION_MODE or auto)',
         '  --no-graph-nav                    Disable graph navigation (equivalent to --graph-nav=disabled)',
+        '  --antigravity-mode=<skills|agents>',
+        '                                    Configure Antigravity billing mode: skills (1x default, disables plugin agents/) or agents (restores plugin agents/)',
+        '  --antigravity-skills              Shorthand for --antigravity-mode=skills (1x default)',
+        '  --antigravity-agents              Shorthand for --antigravity-mode=agents (restore custom agents)',
         '  --help, -h                        Show this help message',
         '',
       ].join('\n')
@@ -1532,6 +1573,7 @@ if (require.main === module) {
       noPull: cli.noPull,
       sloptimizeMode: cli.sloptimizeMode,
       graphNavigationMode: cli.graphNavigationMode,
+      antigravityMode: cli.antigravityMode,
     });
   } catch (err) {
     process.stderr.write(`Error: ${err.message}\n`);
@@ -1566,6 +1608,11 @@ module.exports = {
   normalizeToolingMode,
   resolveToolingIntegrationOptions,
   persistToolingIntegration,
+  normalizeAntigravityMode,
+  resolveAntigravityMode,
+  applyAntigravityPluginMode,
+  syncAntigravityGlobalRule,
+  syncAntigravity,
   parseCliArgs,
   resolveCrewConfigDir,
   readAndValidatePersonaManifest,
