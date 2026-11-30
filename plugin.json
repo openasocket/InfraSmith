@@ -1,6 +1,6 @@
 {
   "name": "infrasmith",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Every deployment should be reproducible from versioned IaC, observable with a verified 1-click rollback, hard-capped on cloud spend, and locked to compliant enclaves before a single packet shifts to production.",
   "skills": "./skills",
   "agents": "./agents"

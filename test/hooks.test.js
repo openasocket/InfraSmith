@@ -1027,16 +1027,16 @@ test('install-all: syncAllHarnesses prunes superseded Claude, Codex, and Grok ca
       skipCli: true,
     });
     assert.equal(report.harnessesTotal, 9);
-    assert.equal(report.version, '0.1.3');
+    assert.equal(report.version, '0.1.4');
 
     // Claude pruned 0.0.1 and 0.0.9, kept only current version, preserved rainmaker
-    assert.deepEqual(fs.readdirSync(claudeCache), ['0.1.3']);
+    assert.deepEqual(fs.readdirSync(claudeCache), ['0.1.4']);
     const claudeSettings = JSON.parse(fs.readFileSync(path.join(sb.homeDir, '.claude', 'settings.json'), 'utf8'));
     assert.equal(claudeSettings.enabledPlugins['rainmaker@rainmaker'], true);
     assert.equal(claudeSettings.enabledPlugins['infrasmith@infrasmith'], true);
 
-    // Codex pruned 0.0.8 and plugin-install-999, kept 0.1.3, registered config.toml
-    assert.deepEqual(fs.readdirSync(path.join(codexPersonaRoot, 'infrasmith')), ['0.1.3']);
+    // Codex pruned 0.0.8 and plugin-install-999, kept 0.1.4, registered config.toml
+    assert.deepEqual(fs.readdirSync(path.join(codexPersonaRoot, 'infrasmith')), ['0.1.4']);
     assert.ok(!fs.existsSync(path.join(codexPersonaRoot, 'plugin-install-999')));
     const codexToml = fs.readFileSync(path.join(sb.homeDir, '.codex', 'config.toml'), 'utf8');
     assert.ok(codexToml.includes('[plugins."infrasmith@infrasmith"]'));
