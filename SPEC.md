@@ -19,7 +19,7 @@ InfraSmith/
 ├── CREW_PROTOCOL.md                        # 13-Persona Crew Universe wire protocol, single-owner store & 3-Tier Memory spec
 ├── SPEC.md                                 # This engineering specification
 ├── LICENSE                                 # MIT License (InfraSmith Contributors, 2026)
-├── package.json                            # Zero-dependency Node >=18 package ("name": "infrasmith", "version": "0.1.4")
+├── package.json                            # Zero-dependency Node >=18 package ("name": "infrasmith", "version": "0.1.5")
 ├── favicon.ico                             # Valid 4-byte ICO header root favicon
 ├── .infrasmith.json                        # Censored single-owner store (shared in Git by default)
 ├── plugin.json                             # Root manifest (Antigravity CLI & generic hosts; NO "hooks" key)

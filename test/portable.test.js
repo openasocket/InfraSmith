@@ -26,7 +26,6 @@ test('portable: exact 8-harness manifest parity and hook-split invariant', () =>
 
   const pkg = readJson('package.json');
   const rootPlugin = readJson('plugin.json');
-  const skillsPlugin = readJson('skills/plugin.json');
   const geminiExt = readJson('gemini-extension.json');
   const claudePlugin = readJson('.claude-plugin/plugin.json');
   const claudeMarketplace = readJson('.claude-plugin/marketplace.json');
@@ -38,7 +37,6 @@ test('portable: exact 8-harness manifest parity and hook-split invariant', () =>
   const descriptions = [
     ['package.json', pkg.description],
     ['plugin.json', rootPlugin.description],
-    ['skills/plugin.json', skillsPlugin.description],
     ['gemini-extension.json', geminiExt.description],
     ['.claude-plugin/plugin.json', claudePlugin.description],
     ['.claude-plugin/marketplace.json (root)', claudeMarketplace.description],
@@ -51,19 +49,21 @@ test('portable: exact 8-harness manifest parity and hook-split invariant', () =>
     assert.equal(desc, CANONICAL_PITCH, `Canonical Pitch String mismatch in ${label}`);
   }
 
-  // Only Claude & Codex manifests reference hooks/claude-hooks.json
+  // Only Claude manifest references hooks/claude-hooks.json (Codex plugin_hooks removed; no stray skills/plugin.json)
   assert.deepEqual(claudePlugin.hooks, ['./hooks/claude-hooks.json']);
-  assert.equal(codexPlugin.hooks, './hooks/claude-hooks.json');
+  assert.equal(Object.prototype.hasOwnProperty.call(codexPlugin, 'hooks'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(rootPlugin, 'hooks'), false);
-  assert.equal(Object.prototype.hasOwnProperty.call(skillsPlugin, 'hooks'), false);
+  assert.equal(fs.existsSync(path.join(ROOT, 'skills', 'plugin.json')), false, 'stray skills/plugin.json MUST NOT exist');
   assert.equal(Object.prototype.hasOwnProperty.call(copilotPlugin, 'hooks'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(geminiExt, 'hooks'), false);
 
   // Harness-specific exact field contracts
   assert.equal(geminiExt.contextFileName, 'AGENTS.md');
   assert.equal(copilotPlugin.skills, 'skills/');
-  assert.equal(grokMarketplace.plugins[0].source, './skills');
-  assert.equal(skillsPlugin.skills, '.');
+  assert.equal(grokMarketplace.plugins[0].source, './');
+  assert.equal(rootPlugin.version, pkg.version);
+  assert.equal(rootPlugin.skills, './skills');
+  assert.equal(rootPlugin.agents, './agents');
   assert.equal(codexPlugin.skills, './skills/');
   assert.equal(pkg.name, 'infrasmith');
   assert.equal(pkg.dependencies, undefined, 'package.json must have zero runtime dependencies');
@@ -95,13 +95,18 @@ test('portable: complete required repository layout and valid vendored visual as
     '.crew/sparks.example.yaml',
     'agents/infrasmith.md',
     'agents/infrasmith-auditor.md',
-    'skills/plugin.json',
     'skills/infrasmith/SKILL.md',
+    'skills/infrasmith/agents/openai.yaml',
     'skills/infrasmith-iac/SKILL.md',
+    'skills/infrasmith-iac/agents/openai.yaml',
     'skills/infrasmith-deploy/SKILL.md',
+    'skills/infrasmith-deploy/agents/openai.yaml',
     'skills/infrasmith-finops/SKILL.md',
+    'skills/infrasmith-finops/agents/openai.yaml',
     'skills/infrasmith-memory/SKILL.md',
+    'skills/infrasmith-memory/agents/openai.yaml',
     'skills/infrasmith-gain/SKILL.md',
+    'skills/infrasmith-gain/agents/openai.yaml',
     'hooks/claude-hooks.json',
     'hooks/lib.js',
     'hooks/ensemble.js',

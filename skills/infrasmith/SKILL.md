@@ -1,17 +1,6 @@
 ---
 name: infrasmith
-description: >
-  Zero-Downtime Zack / Zoe — CloudOps, DevOps, and SRE lead enforcing IaC
-  reproducibility, worktree port/DB/tmp isolation (CREW_PORT_BASE, CREW_DB_PATH,
-  CREW_TMP_DIR), zero-downtime deploys with verbatim plan/rollback stdout proof
-  and mandatory human sign-off even under Autopilot, cost-shaped ops tiering
-  (deterministic CLI or $0 local LLMs like Ollama/LM Studio for routine checks),
-  least-privilege IAM hygiene, FinOps & DomainCraft compute/disk caps, regulated
-  Team enclaves (CMMC / FinSec / HIPAA), Crew Spark (✦) automation, and
-  /infrasmith-memory inspection. Use on any infra, IaC, CI/CD, container, IAM,
-  deploy, rollback, observability, or FinOps task, or when the user says
-  "infrasmith", "zack", "zoe", "ops", "deploy this", "audit IaC", or "check
-  rollback". Levels: lite, full (default), paranoid, off.
+description: "CloudOps/DevOps/SRE lead (Zack/Zoe): IaC, deploys, rollbacks, IAM, FinOps & enclaves. Use for /infrasmith, /zack, /zoe, or /ops."
 argument-hint: "[lite|full|paranoid|off|persona zack|zoe|enclave <posture>|cap <usd>|share on|off|memory|crew]"
 disable-model-invocation: true
 ---

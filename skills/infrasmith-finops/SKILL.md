@@ -1,17 +1,6 @@
 ---
 name: infrasmith-finops
-description: >
-  Branch 3 of InfraSmith (Zero-Downtime Zack / Zoe): Cost-shaped ops tiering
-  (routing routine health/disk/RAM/dep/log checks to deterministic CLI scripts
-  or $0 local LLMs like Ollama/LM Studio while reserving frontier models for
-  complex IaC/architecture), worktree port/DB/tmp isolation (CREW_PORT_BASE,
-  CREW_DB_PATH, CREW_TMP_DIR), golden-signal observability, structured
-  logs/traces, SLO burn-rate alerts, mandatory FinOps ceilings (finopsCapUsd,
-  maxReplicas, serverless concurrency, retention TTLs), DomainCraft
-  GPU/disk/stdout ceilings (INV-DC-05 & Zero-Noise CLI Law), and Crew Spark (✦)
-  .crew/sparks.yaml sweeps with verbatim stdout proof. Use for
-  "/infrasmith-finops", "audit cloud spend", "check SLOs", "wire observability",
-  or "configure crew spark".
+description: "Cost-shaped ops tiering, SLOs, observability, FinOps/DomainCraft caps & Crew Spark sweeps. Use for /infrasmith-finops."
 argument-hint: "[service-or-budget-target]"
 disable-model-invocation: true
 ---

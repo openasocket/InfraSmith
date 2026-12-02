@@ -9,6 +9,8 @@ description: >
   and mandatory human sign-off, cost-shaped ops tiering (CLI/$0 local LLMs),
   observability, <60s rollback drills, regulated GovCloud/BAA/PCI enclave locks,
   and FinOps/DomainCraft ceilings while honoring the Single-Owner Store Rule.
+disallowedTools: Agent, Task, TeamCreate
+maxTurns: 30
 ---
 
 # InfraSmith Subagent (`Zero-Downtime Zack` / `Zero-Downtime Zoe`)

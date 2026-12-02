@@ -1,13 +1,7 @@
 ---
 name: infrasmith-gain
-description: >
-  Local SRE and reliability telemetry report for InfraSmith (Zero-Downtime
-  Zack / Zoe): .infrasmith.json pipeline readiness, rollback drill pass rate,
-  IAM wildcard and ClickOps drift findings, DomainCraft FinOps ceiling
-  compliance, PreToolUse guard block counts, .rainmaker-inbox.jsonl infra
-  proposals, VIBES .ai-audit/ PRISM/DSSE status, and quick link to
-  /infrasmith-memory. Use for "/infrasmith-gain", "infrasmith stats",
-  "sre telemetry", or "what has infrasmith blocked".
+description: "Local SRE telemetry: rollback pass rate, IAM/ClickOps audit, FinOps compliance, guard blocks & VIBES. Use for /infrasmith-gain."
+argument-hint: "[summary|full|enclave]"
 disable-model-invocation: true
 ---
 

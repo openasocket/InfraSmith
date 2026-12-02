@@ -1,14 +1,6 @@
 ---
 name: infrasmith-iac
-description: >
-  Branch 1 of InfraSmith (Zero-Downtime Zack / Zoe): Declarative IaC
-  reproducibility with verbatim plan/diff stdout proof, ClickOps elimination,
-  mandatory human sign-off on destructive deletes and migrations even under
-  Autopilot, per-worktree port/DB/tmp isolation (CREW_PORT_BASE, CREW_DB_PATH,
-  CREW_TMP_DIR), pinned provider/module/image digests, least-privilege IAM
-  audits, remote state locking, .neckbeard.json boundary verification, and
-  DomainCraft Safe Weights Only (INV-DC-09). Use for "/infrasmith-iac",
-  "audit IaC", "review terraform", "check IAM", or "verify model weights".
+description: "Declarative IaC, worktree isolation, pinned digests, IAM & safe weights (INV-DC-09). Use for /infrasmith-iac or IaC/IAM audits."
 argument-hint: "[target-iac-or-manifest-path]"
 disable-model-invocation: true
 ---
