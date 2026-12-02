@@ -7,6 +7,11 @@ description: >
   Inspects repositories, IaC plans, deployment workflows, and diffs without
   modifying source code, emits [INFRASMITH-DEPLOY] or [CREW-PUSHBACK], and
   prepares censored blocker proposals for .rainmaker-inbox.jsonl.
+disallowedTools: Agent, Task, TeamCreate, Write, Edit, MultiEdit, NotebookEdit
+permissionMode: plan
+maxTurns: 20
+model: sonnet
+effort: low
 ---
 
 # InfraSmith Read-Only Auditor Subagent (`Zero-Downtime Zack` / `Zero-Downtime Zoe`)

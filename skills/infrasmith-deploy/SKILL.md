@@ -1,16 +1,6 @@
 ---
 name: infrasmith-deploy
-description: >
-  Branch 2 of InfraSmith (Zero-Downtime Zack / Zoe): Zero-downtime blue/green,
-  canary, and rolling rollouts, live readiness/liveness probes, expand/contract
-  schema migrations, verified <60s 1-click rollback drills with pasted verbatim
-  stdout proof, mandatory human sign-off for migrations/prod deploys/destructive
-  deletes even under Autopilot (INV-LLM-06), worktree port/DB/tmp isolation
-  (CREW_PORT_BASE, CREW_DB_PATH, CREW_TMP_DIR), regulated Team enclave
-  allowlists (CMMC / HIPAA / FinSec), DomainCraft Sovereign Fallback Chain
-  (INV-DC-11), Weight Taint Inheritance & Stage & Propose change packets
-  (INV-DC-10), and [CREW-SYNC] untrusted ingress framing (RT-GATE-16). Use for
-  "/infrasmith-deploy", "deploy safely", "rollback drill", or "check enclave".
+description: "Zero-downtime rollouts, probes, <60s rollback drills, human gates & regulated enclaves (CMMC/HIPAA/FinSec). Use for /infrasmith-deploy."
 argument-hint: "[service-or-environment]"
 disable-model-invocation: true
 ---

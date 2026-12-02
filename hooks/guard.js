@@ -1,14 +1,16 @@
 'use strict';
 const _act = require('./activation');
 // PreToolUse guard for InfraSmith (Zero-Downtime Zack / Zero-Downtime Zoe).
-//   full:     blocks VIBES .ai-audit/ tampering, Single-Owner Store violations (.crew.json + 12 sibling stores),
+//   full:     blocks VIBES .ai-audit/ tampering (including symlink realpath & ln -s source args),
+//             Single-Owner Store violations (.crew.json + 12 sibling stores, symlink-resolved),
 //             DomainCraft evals/golden/ tampering (INV-DC-08), uncensored/invalid .infrasmith.json and
-//             .rainmaker-inbox.jsonl writes, hard-coded secrets, IAM wildcards, ClickOps commands,
-//             regulated enclave deploy target / sovereign chain / data leaks (CMMC/HIPAA/FinSec),
-//             DomainCraft unsafe weights (INV-DC-09) & FinOps/stdout ceilings (INV-DC-05), and
-//             Anti-Memory-Poisoning Gate violations against $CREW_CONFIG_DIR preferences/learned-skills.
-//   paranoid: also blocks unpinned :latest images, unbounded autoscalers, pipe-to-shell installs,
-//             disabled TLS verification, world-writable chmod 777, git --no-verify, and literal credentials.
+//             .rainmaker-inbox.jsonl writes, hard-coded secrets & literal credentials (EL-04),
+//             unsafe shell commands (pipe-to-shell, TLS off, chmod 777, git --no-verify; EL-04),
+//             IAM wildcards, ClickOps commands, regulated enclave deploy target / sovereign chain /
+//             data leaks (CMMC/HIPAA/FinSec), DomainCraft unsafe weights (INV-DC-09) & FinOps/stdout
+//             ceilings (INV-DC-05), and Anti-Memory-Poisoning Gate violations against $CREW_CONFIG_DIR
+//             preferences/learned-skills across Claude, Codex (apply_patch), and Grok tool names.
+//   paranoid: also blocks unpinned :latest images, unbounded autoscalers, and unsafe TLS code flags.
 //   lite/off: no-op (or INFRASMITH_GUARD=0).
 
 const fs = require('fs');
@@ -77,7 +79,49 @@ const UNSAFE_SHELL = [
   ['skipping git hooks', /\bgit\s+(?:commit|push)\b[^\n;&|]*\s--no-verify\b/],
 ];
 
+const FILE_TOOLS = new Set([
+  'write',
+  'edit',
+  'multiedit',
+  'multi_edit',
+  'notebookedit',
+  'notebook_edit',
+  'write_file',
+  'edit_file',
+  'create_file',
+  'search_replace',
+  'apply_patch',
+  'patch_file',
+]);
+
+const SHELL_TOOLS = new Set([
+  'bash',
+  'shell',
+  'run_command',
+  'run_terminal_command',
+  'terminal',
+  'exec_command',
+  'shell_command',
+]);
+
 const FILE_MUTATION_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
+function normalizeTool(tool) {
+  return String(tool || '').trim().toLowerCase();
+}
+
+function isFileTool(tool) {
+  return FILE_TOOLS.has(normalizeTool(tool));
+}
+
+function isShellTool(tool) {
+  return SHELL_TOOLS.has(normalizeTool(tool));
+}
+
+function isFullFileWriteTool(tool) {
+  const t = normalizeTool(tool);
+  return t === 'write' || t === 'write_file' || t === 'create_file';
+}
 
 // Dynamically collect .crew.json + all OTHER registered personas' storeFiles from
 // $CREW_CONFIG_DIR/registry/personas/*.json merged with the 13-persona built-in fallback.
@@ -125,15 +169,252 @@ function lineOf(text, index) {
   return String(text || '').slice(0, Math.max(0, index)).split('\n').length;
 }
 
-function normalizePosix(p) {
-  return path.posix.normalize(stripInvisibleChars(String(p || '')).replace(/\\/g, '/').trim());
+function decodeUrlPercent(str) {
+  try {
+    return decodeURIComponent(String(str || ''));
+  } catch {
+    return String(str || '').replace(/%([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  }
+}
+
+function normalizePosix(p, cwdPosix = '') {
+  let s = stripInvisibleChars(String(p || '')).trim();
+  if (!s) return '';
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1);
+  }
+  if (s.includes('\\u') || s.includes('\\U') || s.includes('\\x') || s.includes('\\X')) {
+    s = decodeJsonEscapes(s);
+  }
+  if (s.includes('%')) {
+    s = decodeUrlPercent(s);
+  }
+  s = s.replace(/\\/g, '/');
+  if (cwdPosix && !s.startsWith('/') && !/^[A-Za-z]:\//.test(s)) {
+    return path.posix.normalize(path.posix.join(cwdPosix, s));
+  }
+  return path.posix.normalize(s);
+}
+
+/**
+ * Resolves symlinks on existing files or nearest existing ancestor directories (`fs.realpathSync`)
+ * so writing through a symlink pointing into `.ai-audit/`, `.crew.json`, or protected stores cannot evade guards (EL-01).
+ */
+function resolveRealPathBestEffort(rawPath, cwd = process.cwd()) {
+  const norm = normalizePosix(rawPath);
+  if (!norm) return '';
+  const abs = path.isAbsolute(norm) ? norm : path.resolve(cwd || process.cwd(), norm);
+  try {
+    return fs.realpathSync(abs).replace(/\\/g, '/');
+  } catch {
+    const suffix = [];
+    let cur = abs;
+    for (let depth = 0; depth < 32; depth += 1) {
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      suffix.unshift(path.basename(cur));
+      cur = parent;
+      try {
+        const realParent = fs.realpathSync(cur);
+        return path.join(realParent, ...suffix).replace(/\\/g, '/');
+      } catch {
+        continue;
+      }
+    }
+    return abs.replace(/\\/g, '/');
+  }
+}
+
+function extractApplyPatchTargets(patchText) {
+  const paths = [];
+  const text = String(patchText || '');
+  const re = /^\*\*\*\s+(?:Update File|Add File|Delete File|Move to):\s*(.+)$/gm;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const p = m[1].trim();
+    if (p) paths.push(p);
+  }
+  return paths;
+}
+
+function extractFilePaths(tool, input) {
+  const t = normalizeTool(tool);
+  const i = input || {};
+  if (t === 'apply_patch' || t === 'patch_file') {
+    const rawPatch = String(i.patch ?? i.input ?? i.content ?? i.diff ?? '');
+    const targets = extractApplyPatchTargets(rawPatch);
+    const direct = String(i.file_path || i.filePath || i.path || i.Path || i.target_file || '');
+    if (direct) targets.push(direct);
+    return [...new Set(targets)];
+  }
+  const single = String(
+    i.file_path || i.filePath || i.notebook_path || i.notebookPath || i.path || i.Path || i.target_file || ''
+  );
+  return single ? [single] : [];
 }
 
 function extractFilePath(i) {
   const obj = i || {};
   return String(
-    obj.file_path || obj.notebook_path || obj.path || obj.filePath || obj.target_file || ''
+    obj.file_path || obj.filePath || obj.notebook_path || obj.notebookPath || obj.path || obj.Path || obj.target_file || ''
   );
+}
+
+function splitShellSegments(command) {
+  const s = String(command || '');
+  const segments = [];
+  let cur = '';
+  let quote = null;
+  let esc = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    const next = s[i + 1];
+    if (esc) { cur += ch; esc = false; continue; }
+    if (ch === '\\' && quote !== "'") { cur += ch; esc = true; continue; }
+    if (quote) { cur += ch; if (ch === quote) quote = null; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+    if (ch === ';' || ch === '\n') { if (cur.trim()) segments.push(cur.trim()); cur = ''; continue; }
+    if ((ch === '&' && next === '&') || (ch === '|' && next === '|')) {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = '';
+      i += 1;
+      continue;
+    }
+    if (ch === '|' && next !== '>') { if (cur.trim()) segments.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) segments.push(cur.trim());
+  return segments;
+}
+
+function tokenizeShell(segment) {
+  const tokens = [];
+  let cur = '';
+  let quote = null;
+  let esc = false;
+  for (let i = 0; i < segment.length; i += 1) {
+    const ch = segment[i];
+    if (esc) { cur += ch; esc = false; continue; }
+    if (ch === '\\' && quote !== "'") { esc = true; continue; }
+    if (quote) { if (ch === quote) quote = null; else cur += ch; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (/\s/.test(ch)) { if (cur) { tokens.push(cur); cur = ''; } continue; }
+    cur += ch;
+  }
+  if (cur) tokens.push(cur);
+  return tokens;
+}
+
+function extractShellMutatedPaths(command) {
+  const targets = [];
+  const raw = String(command || '');
+  if (!raw.trim()) return targets;
+
+  const redirRe = /(?:^|[^<])(?:\d+|&)?(?:>>?|>\||<>)\s*("[^"]+"|'[^']+'|[^\s;&|]+)/g;
+  let m;
+  while ((m = redirRe.exec(raw)) !== null) {
+    const t = m[1];
+    if (t && !t.startsWith('&')) {
+      targets.push({ op: 'redirect', raw: t, norm: normalizePosix(t), line: lineOf(raw, m.index) });
+    }
+  }
+
+  let simCwd = '';
+  for (const seg of splitShellSegments(raw)) {
+    const tokens = tokenizeShell(seg);
+    if (!tokens.length) continue;
+    let idx = 0;
+    while (idx < tokens.length) {
+      const tk = tokens[idx];
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tk)) { idx += 1; continue; }
+      if (tk === 'sudo' || tk === 'env' || tk === 'command' || tk === 'nohup') {
+        idx += 1;
+        while (idx < tokens.length && tokens[idx].startsWith('-')) idx += 1;
+        continue;
+      }
+      break;
+    }
+    if (idx >= tokens.length) continue;
+    const cmd = path.posix.basename(tokens[idx]).toLowerCase();
+    const args = tokens.slice(idx + 1);
+
+    if (cmd === 'cd' && args[0]) {
+      simCwd = normalizePosix(args[0], simCwd);
+      continue;
+    }
+    const pushTarget = (op, p) => {
+      if (!p || p === '-' || p === '--') return;
+      targets.push({ op, raw: p, norm: normalizePosix(p, simCwd), line: 1 });
+    };
+
+    if (['rm', 'unlink', 'shred', 'rmdir', 'touch', 'chmod', 'chown', 'chattr', 'sponge', 'tee'].includes(cmd)) {
+      for (const a of args) if (!a.startsWith('-')) pushTarget(cmd, a);
+    } else if (cmd === 'truncate') {
+      for (let i = 0; i < args.length; i += 1) {
+        if (['-s', '--size', '-r', '--reference'].includes(args[i])) { i += 1; continue; }
+        if (!args[i].startsWith('-')) pushTarget('truncate', args[i]);
+      }
+    } else if (cmd === 'mv') {
+      for (let i = 0; i < args.length; i += 1) {
+        if (args[i] === '-t' || args[i] === '--target-directory') { if (args[i + 1]) pushTarget('mv', args[i + 1]); i += 1; continue; }
+        if (args[i].startsWith('--target-directory=')) { pushTarget('mv', args[i].slice('--target-directory='.length)); continue; }
+        if (!args[i].startsWith('-')) pushTarget('mv', args[i]);
+      }
+    } else if (cmd === 'cp' || cmd === 'install' || cmd === 'ln') {
+      const pos = [];
+      let targetDir = null;
+      for (let i = 0; i < args.length; i += 1) {
+        if (args[i] === '-t' || args[i] === '--target-directory') { targetDir = args[i + 1] || null; i += 1; continue; }
+        if (args[i].startsWith('--target-directory=')) { targetDir = args[i].slice('--target-directory='.length); continue; }
+        if (!args[i].startsWith('-')) pos.push(args[i]);
+      }
+      if (targetDir) {
+        pushTarget(cmd, targetDir);
+        for (const src of pos) {
+          if (cmd === 'ln') pushTarget('ln-source', src);
+          pushTarget(cmd, path.posix.join(normalizePosix(targetDir, simCwd), path.posix.basename(normalizePosix(src))));
+        }
+      } else if (pos.length >= 2) {
+        const dest = pos[pos.length - 1];
+        pushTarget(cmd, dest);
+        for (let i = 0; i < pos.length - 1; i += 1) {
+          // EL-01: inspect `ln` / `ln -s` source args so symlinks pointing into `.ai-audit/` or `.crew.json` are blocked.
+          if (cmd === 'ln') pushTarget('ln-source', pos[i]);
+          pushTarget(cmd, path.posix.join(normalizePosix(dest, simCwd), path.posix.basename(normalizePosix(pos[i]))));
+        }
+      } else if (pos.length === 1) {
+        pushTarget(cmd, pos[0]);
+      }
+    } else if (cmd === 'dd') {
+      for (const a of args) if (a.startsWith('of=')) pushTarget('dd', a.slice(3));
+    } else if (cmd === 'sed' || cmd === 'gsed') {
+      if (args.some((a) => a === '-i' || a.startsWith('-i') || a === '--in-place' || a.startsWith('--in-place='))) {
+        for (const a of args) {
+          if (!a.startsWith('-') && a !== '' && (a.includes('/') || a.includes('.ai-audit') || a.endsWith('.json') || a.endsWith('.jsonl') || a.endsWith('.yaml'))) {
+            pushTarget('sed -i', a);
+          }
+        }
+      }
+    } else if (cmd === 'perl' && args.some((a) => /^-[a-zA-Z]*i/.test(a))) {
+      for (const a of args) if (!a.startsWith('-')) pushTarget('perl -i', a);
+    } else if (cmd === 'git') {
+      const sub = (args[0] || '').toLowerCase();
+      if (['rm', 'mv', 'clean', 'checkout', 'restore'].includes(sub)) {
+        for (const a of args.slice(1)) if (!a.startsWith('-')) pushTarget(`git ${sub}`, a);
+      }
+    } else if (['node', 'python', 'python3', 'ruby'].includes(cmd)) {
+      if (/\b(?:writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rmSync|rmdirSync|renameSync|truncateSync|copyFileSync|symlinkSync|symlink|createWriteStream|os\.remove|os\.unlink|os\.symlink|shutil\.rmtree|Path\([^)]+\)\.write_|open\([^)]*['"][wax+])/i.test(seg)) {
+        const quoted = seg.match(/["']([^"'\n]+)["']/g) || [];
+        for (const q of quoted) {
+          const inner = q.slice(1, -1);
+          if (inner.includes('.ai-audit') || inner.includes('.crew.json') || inner.includes('evals/golden') || inner.includes('memory/') || inner.includes('enclaves/') || inner.endsWith('.json') || inner.endsWith('.jsonl')) {
+            pushTarget(`${cmd}-fs`, inner);
+          }
+        }
+      }
+    }
+  }
+  return targets;
 }
 
 function normalizeShellPaths(cmd) {
@@ -204,47 +485,86 @@ function stripTargetToken(cmd, targetFile) {
 
 function payload(tool, input) {
   const i = input || {};
-  switch (tool) {
-    case 'Write':
-      return i.content;
-    case 'Edit':
-      return i.new_string;
-    case 'MultiEdit':
-      return (Array.isArray(i.edits) ? i.edits : []).map((e) => (e && e.new_string) || '').join('\n');
-    case 'NotebookEdit':
-      return i.new_source;
-    case 'Bash':
-      return i.command;
+  switch (normalizeTool(tool)) {
+    case 'write':
+    case 'write_file':
+    case 'create_file':
+      return i.content ?? i.Content ?? '';
+    case 'edit':
+    case 'edit_file':
+    case 'search_replace':
+      return i.new_string ?? i.newString ?? i.replacement ?? i.Replacement ?? i.new_str ?? '';
+    case 'multiedit':
+    case 'multi_edit':
+      return (Array.isArray(i.edits) ? i.edits : [])
+        .map((e) => (e && (e.new_string ?? e.newString ?? e.replacement)) || '')
+        .join('\n');
+    case 'notebookedit':
+    case 'notebook_edit':
+      return i.new_source ?? i.newSource ?? i.content ?? '';
+    case 'apply_patch':
+    case 'patch_file': {
+      const raw = String(i.patch ?? i.input ?? i.content ?? i.diff ?? '');
+      // Inspect added lines only so unchanged context lines do not false-positive
+      return raw
+        .split('\n')
+        .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
+        .map((l) => l.slice(1))
+        .join('\n');
+    }
+    case 'bash':
+    case 'shell':
+    case 'run_command':
+    case 'run_terminal_command':
+    case 'terminal':
+    case 'exec_command':
+    case 'shell_command':
+      return i.command ?? i.cmd ?? i.CommandLine ?? '';
     default:
       return '';
   }
 }
 
-function findVibesTamper(tool, input) {
+function matchesPathOrReal(rawPath, re, cwd) {
+  if (!rawPath) return null;
+  const norm = normalizePosix(rawPath);
+  if (re.test(norm)) return norm;
+  const real = resolveRealPathBestEffort(rawPath, cwd);
+  if (real && re.test(real)) return real;
+  return null;
+}
+
+function findVibesTamper(tool, input, cwd) {
   const i = input || {};
-  if (tool === 'Bash') {
-    const rawCmd = String(i.command || '');
+  const effectiveCwd = cwd || i.cwd || process.cwd();
+  if (isShellTool(tool)) {
+    const rawCmd = String(payload(tool, i) || '');
     const normCmd = normalizeShellPaths(stripInvisibleChars(rawCmd));
     const m = VIBES_TAMPER_SHELL_RE.exec(normCmd);
     if (m) return { where: 'this command', line: lineOf(normCmd, m.index) };
+    for (const hit of extractShellMutatedPaths(rawCmd)) {
+      if (matchesPathOrReal(hit.norm || hit.raw, VIBES_PATH_RE, effectiveCwd)) {
+        return { where: `this command (${hit.op}: ${hit.norm})`, line: hit.line || 1 };
+      }
+    }
     return null;
   }
-  if (FILE_MUTATION_TOOLS.has(tool)) {
-    const rawPath = extractFilePath(i);
-    if (!rawPath) return null;
-    const norm = normalizePosix(rawPath);
-    if (VIBES_PATH_RE.test(norm)) {
-      return { where: rawPath, line: 1 };
+  if (isFileTool(tool)) {
+    for (const rawPath of extractFilePaths(tool, i)) {
+      if (matchesPathOrReal(rawPath, VIBES_PATH_RE, effectiveCwd)) {
+        return { where: rawPath, line: 1 };
+      }
     }
   }
   return null;
 }
 
-function findCrewStoreTamper(tool, input, env = process.env) {
+function findCrewStoreTamper(tool, input, env = process.env, cwd) {
   const i = input || {};
+  const effectiveCwd = cwd || i.cwd || process.cwd();
   const { pathRe, basenameRe, shellRe } = buildCrewStoreMatchers(env);
-  if (tool === 'Bash') {
-    const rawCmd = String(i.command || '');
+  if (isShellTool(tool)) {
+    const rawCmd = String(payload(tool, i) || '');
     const normCmd = normalizeShellPaths(stripInvisibleChars(rawCmd));
     const m = shellRe.exec(normCmd);
     if (m) {
@@ -255,75 +575,101 @@ function findCrewStoreTamper(tool, input, env = process.env) {
         line: lineOf(normCmd, m.index),
       };
     }
+    for (const hit of extractShellMutatedPaths(rawCmd)) {
+      const matched = matchesPathOrReal(hit.norm || hit.raw, pathRe, effectiveCwd);
+      if (matched) {
+        return {
+          store: path.posix.basename(matched),
+          where: `this command (${hit.op}: ${hit.norm})`,
+          line: hit.line || 1,
+        };
+      }
+    }
     return null;
   }
-  if (FILE_MUTATION_TOOLS.has(tool)) {
-    const rawPath = extractFilePath(i);
-    if (!rawPath) return null;
-    const norm = normalizePosix(rawPath);
-    if (pathRe.test(norm)) {
-      return {
-        store: path.posix.basename(norm),
-        where: rawPath,
-        line: 1,
-      };
+  if (isFileTool(tool)) {
+    for (const rawPath of extractFilePaths(tool, i)) {
+      const matched = matchesPathOrReal(rawPath, pathRe, effectiveCwd);
+      if (matched) {
+        return {
+          store: path.posix.basename(matched),
+          where: rawPath,
+          line: 1,
+        };
+      }
     }
   }
   return null;
 }
 
-function findGoldenEvalTamper(tool, input) {
+function findGoldenEvalTamper(tool, input, cwd) {
   const i = input || {};
-  if (tool === 'Bash') {
-    const rawCmd = String(i.command || '');
+  const effectiveCwd = cwd || i.cwd || process.cwd();
+  if (isShellTool(tool)) {
+    const rawCmd = String(payload(tool, i) || '');
     const normCmd = normalizeShellPaths(stripInvisibleChars(rawCmd));
     const m = GOLDEN_EVAL_SHELL_RE.exec(normCmd);
     if (m) return { where: 'this command', line: lineOf(normCmd, m.index) };
+    for (const hit of extractShellMutatedPaths(rawCmd)) {
+      if (matchesPathOrReal(hit.norm || hit.raw, GOLDEN_EVAL_PATH_RE, effectiveCwd)) {
+        return { where: `this command (${hit.op}: ${hit.norm})`, line: hit.line || 1 };
+      }
+    }
     return null;
   }
-  if (FILE_MUTATION_TOOLS.has(tool)) {
-    const rawPath = extractFilePath(i);
-    if (!rawPath) return null;
-    const norm = normalizePosix(rawPath);
-    if (GOLDEN_EVAL_PATH_RE.test(norm)) {
-      return { where: rawPath, line: 1 };
+  if (isFileTool(tool)) {
+    for (const rawPath of extractFilePaths(tool, i)) {
+      if (matchesPathOrReal(rawPath, GOLDEN_EVAL_PATH_RE, effectiveCwd)) {
+        return { where: rawPath, line: 1 };
+      }
     }
   }
   return null;
 }
 
-function findMemoryPoisoningAttempt(tool, input) {
+function findMemoryPoisoningAttempt(tool, input, cwd) {
   const i = input || {};
-  if (tool === 'Bash') {
-    const rawCmd = String(i.command || '');
+  const effectiveCwd = cwd || i.cwd || process.cwd();
+  if (isShellTool(tool)) {
+    const rawCmd = String(payload(tool, i) || '');
     if (!rawCmd) return null;
     const normCmd = normalizeShellPaths(stripInvisibleChars(rawCmd));
-    if (!PROTECTED_MEMORY_SHELL_RE.test(normCmd)) return null;
+    let matchedMem = PROTECTED_MEMORY_SHELL_RE.test(normCmd) ? normCmd : '';
+    if (!matchedMem) {
+      for (const hit of extractShellMutatedPaths(rawCmd)) {
+        const m = matchesPathOrReal(hit.norm || hit.raw, PROTECTED_MEMORY_PATH_RE, effectiveCwd);
+        if (m) {
+          matchedMem = m;
+          break;
+        }
+      }
+    }
+    if (!matchedMem) return null;
     const decoded = normalizeUnicode(decodeJsonEscapes(stripInvisibleChars(rawCmd), true));
     const untrusted = UNTRUSTED_MEMORY_PAYLOAD_RE.exec(rawCmd) || UNTRUSTED_MEMORY_PAYLOAD_RE.exec(decoded);
     if (untrusted) {
       return {
-        bucket: /learned-skills/i.test(normCmd) ? 'learned-skills' : 'preferences',
+        bucket: /learned-skills/i.test(matchedMem) ? 'learned-skills' : 'preferences',
         where: 'this command',
         line: lineOf(rawCmd, untrusted.index),
       };
     }
     return null;
   }
-  if (FILE_MUTATION_TOOLS.has(tool)) {
-    const rawPath = extractFilePath(i);
-    if (!rawPath) return null;
-    const norm = normalizePosix(rawPath);
-    if (!PROTECTED_MEMORY_PATH_RE.test(norm)) return null;
-    const text = String(payload(tool, i) || '');
-    const decoded = normalizeUnicode(decodeJsonEscapes(stripInvisibleChars(text), true));
-    const untrusted = UNTRUSTED_MEMORY_PAYLOAD_RE.exec(text) || UNTRUSTED_MEMORY_PAYLOAD_RE.exec(decoded);
-    if (untrusted) {
-      return {
-        bucket: /learned-skills/i.test(norm) ? 'learned-skills' : 'preferences',
-        where: rawPath,
-        line: lineOf(text, untrusted.index),
-      };
+  if (isFileTool(tool)) {
+    for (const rawPath of extractFilePaths(tool, i)) {
+      const matched = matchesPathOrReal(rawPath, PROTECTED_MEMORY_PATH_RE, effectiveCwd);
+      if (!matched) continue;
+      const text = String(payload(tool, i) || '');
+      const decoded = normalizeUnicode(decodeJsonEscapes(stripInvisibleChars(text), true));
+      const untrusted = UNTRUSTED_MEMORY_PAYLOAD_RE.exec(text) || UNTRUSTED_MEMORY_PAYLOAD_RE.exec(decoded);
+      if (untrusted) {
+        return {
+          bucket: /learned-skills/i.test(matched) ? 'learned-skills' : 'preferences',
+          where: rawPath,
+          line: lineOf(text, untrusted.index),
+        };
+      }
     }
   }
   return null;
@@ -332,13 +678,15 @@ function findMemoryPoisoningAttempt(tool, input) {
 function findSecret(text, level) {
   const s = String(text || '');
   if (!s) return null;
+  const checkGeneric = level !== 'lite' && level !== 'off';
 
   // Scan raw input in full first so exact line numbers are reported even for large files.
   for (const [kind, re] of SECRETS) {
     const m = re.exec(s);
     if (m) return { kind, line: lineOf(s, m.index), view: 'raw' };
   }
-  if (level === 'paranoid') {
+  // EL-04: GENERIC_SECRET active at default `full` level (and `paranoid`).
+  if (checkGeneric) {
     const m = GENERIC_SECRET.exec(s);
     if (m && !PLACEHOLDER.test(m[1])) {
       return { kind: 'credential assigned a literal value', line: lineOf(s, m.index), view: 'raw' };
@@ -354,7 +702,7 @@ function findSecret(text, level) {
         return { kind: `${kind} (${view} view)`, line: 1, view };
       }
     }
-    if (level === 'paranoid') {
+    if (checkGeneric) {
       const m = GENERIC_SECRET.exec(viewText);
       if (m && !PLACEHOLDER.test(m[1])) {
         return { kind: `credential assigned a literal value (${view} view)`, line: 1, view };
@@ -443,12 +791,15 @@ function check(tool, input, level, opts = {}) {
   if (level !== 'full' && level !== 'paranoid') return null;
 
   const i = input || {};
-  const rawFilePath = FILE_MUTATION_TOOLS.has(tool) ? extractFilePath(i) : '';
-  const normFilePath = rawFilePath ? normalizePosix(rawFilePath) : '';
-  const where = tool === 'Bash' ? 'this command' : rawFilePath || 'this file';
+  const cwd = (opts && opts.cwd) || i.cwd || process.cwd();
+  const fileTool = isFileTool(tool);
+  const shellTool = isShellTool(tool);
+  const rawFilePaths = fileTool ? extractFilePaths(tool, i) : [];
+  const rawFilePath = rawFilePaths[0] || '';
+  const where = shellTool ? 'this command' : rawFilePath || 'this file';
 
-  // 1. VIBES .ai-audit/ Immutability
-  const vibes = findVibesTamper(tool, i);
+  // 1. VIBES .ai-audit/ Immutability (EL-01: realpath + ln -s source args + apply_patch)
+  const vibes = findVibesTamper(tool, i, cwd);
   if (vibes) {
     return (
       `infrasmith blocked this ${tool}: it modifies or deletes an immutable VIBES provenance artifact (${vibes.where}, line ${vibes.line}). ` +
@@ -456,8 +807,8 @@ function check(tool, input, level, opts = {}) {
     );
   }
 
-  // 2a. Dynamic Single-Owner Store Rule + .crew.json Write-Protection (13-Persona + Registry Peers)
-  const crewTamper = findCrewStoreTamper(tool, i, env);
+  // 2a. Dynamic Single-Owner Store Rule + .crew.json Write-Protection (13-Persona + Registry Peers, symlink-resolved)
+  const crewTamper = findCrewStoreTamper(tool, i, env, cwd);
   if (crewTamper) {
     return (
       `infrasmith blocked this ${tool} to ${crewTamper.store}: Single-Owner Store Rule violation (${crewTamper.where}, line ${crewTamper.line}). ` +
@@ -466,7 +817,7 @@ function check(tool, input, level, opts = {}) {
   }
 
   // 2b. DomainCraft evals/golden/ Write-Protection (INV-DC-08)
-  const goldenTamper = findGoldenEvalTamper(tool, i);
+  const goldenTamper = findGoldenEvalTamper(tool, i, cwd);
   if (goldenTamper) {
     return (
       `infrasmith blocked this ${tool}: DomainCraft INV-DC-08 Golden Eval immutability violation (${goldenTamper.where}, line ${goldenTamper.line}). ` +
@@ -475,7 +826,7 @@ function check(tool, input, level, opts = {}) {
   }
 
   // 8. Anti-Memory-Poisoning Gate (Memory Write Authority)
-  const memPoison = findMemoryPoisoningAttempt(tool, i);
+  const memPoison = findMemoryPoisoningAttempt(tool, i, cwd);
   if (memPoison) {
     return (
       `infrasmith blocked this ${tool}: Anti-Memory-Poisoning Gate violation (${memPoison.where}, line ${memPoison.line}). ` +
@@ -490,22 +841,26 @@ function check(tool, input, level, opts = {}) {
   if (
     cfg.domaincraftCeilings &&
     cfg.domaincraftCeilings.requireSafeWeightsOnly !== false &&
-    rawFilePath
+    rawFilePaths.length > 0
   ) {
-    const unsafeWeightPath = findUnsafeWeightFormat('', rawFilePath);
-    if (unsafeWeightPath) {
-      return `infrasmith blocked this ${tool} (${where}): ${unsafeWeightPath}.`;
+    for (const fp of rawFilePaths) {
+      const unsafeWeightPath = findUnsafeWeightFormat('', fp);
+      if (unsafeWeightPath) {
+        return `infrasmith blocked this ${tool} (${fp}): ${unsafeWeightPath}.`;
+      }
     }
   }
 
   if (!text) return null;
 
-  const isInfrasmithStore = FILE_MUTATION_TOOLS.has(tool) && INFRASMITH_STORE_PATH_RE.test(normFilePath);
-  const isRainmakerInbox = FILE_MUTATION_TOOLS.has(tool) && RAINMAKER_INBOX_PATH_RE.test(normFilePath);
+  const isInfrasmithStore =
+    fileTool && rawFilePaths.some((fp) => Boolean(matchesPathOrReal(fp, INFRASMITH_STORE_PATH_RE, cwd)));
+  const isRainmakerInbox =
+    fileTool && rawFilePaths.some((fp) => Boolean(matchesPathOrReal(fp, RAINMAKER_INBOX_PATH_RE, cwd)));
 
   // 3. Store & Inbox Censorship + JSONL Hygiene
   if (isInfrasmithStore) {
-    const badCfg = tool === 'Write' ? checkInfrasmithJson(text) : checkPartialEditStore(text, false);
+    const badCfg = isFullFileWriteTool(tool) ? checkInfrasmithJson(text) : checkPartialEditStore(text, false);
     if (badCfg) {
       return `infrasmith blocked this ${tool} to .infrasmith.json: ${badCfg}. Keep .infrasmith.json strictly censored and LF-only.`;
     }
@@ -513,13 +868,13 @@ function check(tool, input, level, opts = {}) {
 
   if (isRainmakerInbox) {
     const badInbox =
-      tool === 'Write' ? checkCrewStoreJson(text, rawFilePath) : checkPartialEditStore(text, true);
+      isFullFileWriteTool(tool) ? checkCrewStoreJson(text, rawFilePath) : checkPartialEditStore(text, true);
     if (badInbox) {
       return `infrasmith blocked this ${tool} to .rainmaker-inbox.jsonl: ${badInbox}. Crew inbox JSONL records must be censored, LF-only, and strictly < 4096 bytes per line.`;
     }
   }
 
-  if (tool === 'Bash') {
+  if (shellTool) {
     const normCmd = normalizeShellPaths(text);
     if (INFRASMITH_STORE_SHELL_RE.test(normCmd)) {
       const inlinePayload = extractShellWritePayload(normCmd, '.infrasmith.json');
@@ -528,7 +883,7 @@ function check(tool, input, level, opts = {}) {
           ? checkInfrasmithJson(inlinePayload)
           : checkPartialEditStore(stripTargetToken(text, '.infrasmith.json'), false);
       if (badCfg) {
-        return `infrasmith blocked this Bash write to .infrasmith.json: ${badCfg}. Keep .infrasmith.json strictly censored and LF-only.`;
+        return `infrasmith blocked this ${tool} write to .infrasmith.json: ${badCfg}. Keep .infrasmith.json strictly censored and LF-only.`;
       }
     }
     if (RAINMAKER_INBOX_SHELL_RE.test(normCmd)) {
@@ -538,12 +893,12 @@ function check(tool, input, level, opts = {}) {
           ? checkCrewStoreJson(inlinePayload, '.rainmaker-inbox.jsonl')
           : checkPartialEditStore(stripTargetToken(text, '.rainmaker-inbox.jsonl'), true);
       if (badInbox) {
-        return `infrasmith blocked this Bash write to .rainmaker-inbox.jsonl: ${badInbox}. Crew inbox JSONL records must be censored, LF-only, and strictly < 4096 bytes per line.`;
+        return `infrasmith blocked this ${tool} write to .rainmaker-inbox.jsonl: ${badInbox}. Crew inbox JSONL records must be censored, LF-only, and strictly < 4096 bytes per line.`;
       }
     }
   }
 
-  // 4. Hard-Coded Secret Detection
+  // 4. Hard-Coded Secret Detection (includes GENERIC_SECRET at default full level; EL-04)
   const secret = findSecret(text, level);
   if (secret) {
     return (
@@ -552,17 +907,24 @@ function check(tool, input, level, opts = {}) {
     );
   }
 
-  // 5. IAM Wildcard & ClickOps Guard
-  if (tool === 'Bash') {
+  // 5. IAM Wildcard, ClickOps & Unsafe Shell Guard (EL-04: UNSAFE_SHELL active at default full level)
+  if (shellTool) {
     const clickops = findClickOpsCommand(text);
     if (clickops) {
-      return `infrasmith blocked this Bash command: ${clickops}.`;
+      return `infrasmith blocked this ${tool} command: ${clickops}.`;
     }
     const iamInCmd = findIamWildcard(text);
     if (iamInCmd) {
-      return `infrasmith blocked this Bash command: ${iamInCmd}.`;
+      return `infrasmith blocked this ${tool} command: ${iamInCmd}.`;
     }
-  } else if (FILE_MUTATION_TOOLS.has(tool) && (!normFilePath || IAC_OR_POLICY_PATH_RE.test(normFilePath))) {
+    const unsafeShell = findUnsafe(text, UNSAFE_SHELL);
+    if (unsafeShell) {
+      return `infrasmith blocked this ${tool}: ${unsafeShell.kind} (${where}, line ${unsafeShell.line}).`;
+    }
+  } else if (
+    fileTool &&
+    (rawFilePaths.length === 0 || rawFilePaths.some((fp) => IAC_OR_POLICY_PATH_RE.test(normalizePosix(fp))))
+  ) {
     const iam = findIamWildcard(text);
     if (iam) {
       return `infrasmith blocked this ${tool} (${where}): ${iam}.`;
@@ -613,15 +975,17 @@ function check(tool, input, level, opts = {}) {
     }
   }
 
-  // 9. Paranoid Additions (:latest images, unbounded autoscalers, pipe-to-shell, TLS off, chmod 777, git --no-verify)
+  // 9. Paranoid Additions (:latest images, unbounded autoscalers, unsafe TLS code flags)
   if (level === 'paranoid') {
     const unbounded = findUnboundedFinOps(text);
     if (unbounded) {
       return `infrasmith (paranoid) blocked this ${tool} (${where}): ${unbounded}.`;
     }
-    const unsafe = findUnsafe(text, tool === 'Bash' ? UNSAFE_SHELL : UNSAFE_CODE);
-    if (unsafe) {
-      return `infrasmith (paranoid) blocked this ${tool}: ${unsafe.kind} (${where}, line ${unsafe.line}).`;
+    if (!shellTool) {
+      const unsafe = findUnsafe(text, UNSAFE_CODE);
+      if (unsafe) {
+        return `infrasmith (paranoid) blocked this ${tool}: ${unsafe.kind} (${where}, line ${unsafe.line}).`;
+      }
     }
   }
 
@@ -642,11 +1006,21 @@ function classifyBlockKind(reason) {
   if (r.includes('Regulated data leak')) return 'regulated-data';
   if (r.includes('INV-DC-09')) return 'domaincraft-weights';
   if (r.includes('INV-DC-05') || r.includes('Zero-Noise CLI')) return 'domaincraft-finops';
-  if (r.includes('(paranoid)')) return 'unsafe-op';
+  if (
+    r.includes('(paranoid)') ||
+    r.includes('piping a download') ||
+    r.includes('TLS verification turned off') ||
+    r.includes('world-writable permissions') ||
+    r.includes('skipping git hooks')
+  ) {
+    return 'unsafe-op';
+  }
   return 'secret';
 }
 
 module.exports = {
+  FILE_TOOLS,
+  SHELL_TOOLS,
   check,
   getProtectedCrewFiles,
   findSecret,
@@ -654,6 +1028,10 @@ module.exports = {
   findCrewStoreTamper,
   findGoldenEvalTamper,
   findMemoryPoisoningAttempt,
+  extractApplyPatchTargets,
+  extractFilePaths,
+  extractShellMutatedPaths,
+  resolveRealPathBestEffort,
   payload,
 };
 
@@ -670,8 +1048,8 @@ if (require.main === module) {
     if (!_actRes.active) return;
     const cwd = input.cwd || process.cwd();
     const sessionId = input.session_id || input.sessionId;
-    const toolName = input.tool_name || input.toolName;
-    const toolInput = input.tool_input || input.toolInput;
+    const toolName = input.tool_name || input.toolName || input.tool || '';
+    const toolInput = input.tool_input || input.toolInput || input.input || input.arguments || {};
     const reason = check(toolName, toolInput, _actRes.level, { cwd });
     if (reason) {
       recordGuardBlock(sessionId, classifyBlockKind(reason), cwd);
