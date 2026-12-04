@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    name: Node ${{ matrix.node-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['18', '20', '22']
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Verify npm pack allowlist
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const raw = execFileSync("npm", ["pack", "--dry-run", "--json"], { encoding: "utf8" });
+            const parsed = JSON.parse(raw);
+            const entry = Array.isArray(parsed) ? parsed[0] : parsed;
+            const files = (entry && Array.isArray(entry.files) ? entry.files : []).map((f) => f.path);
+            if (files.length === 0) {
+              console.error("npm pack --dry-run returned empty file list");
+              process.exit(1);
+            }
+            const forbidden = [
+              /\.png$/i,
+              /(?:^|\/)[^/]*\.iconset\//i,
+              /^test\//,
+              /^\.maestro\//,
+              /^\.crew\/flashmob\//,
+              /^\.neckbeard\.json$/,
+              /^\.infrasmith\.json$/,
+              /^\.github\/workflows\//,
+              /^CLAUDE\.md$/,
+              /^scripts\/build-assets\.js$/,
+            ];
+            const violations = files.filter((p) => forbidden.some((re) => re.test(p)));
+            if (violations.length > 0) {
+              console.error("Forbidden files found in npm pack tarball:", violations);
+              process.exit(1);
+            }
+            console.log(`npm pack allowlist verified (${files.length} files, 0 forbidden entries).`);
+          '
+
+      - name: Isolated installer dry-run smoke check
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const os = require("node:os");
+            const path = require("node:path");
+            const { execFileSync } = require("node:child_process");
+            const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "infrasmith-ci-smoke-"));
+            const homeDir = path.join(tmp, "home");
+            const crewDir = path.join(tmp, "crew-config");
+            fs.mkdirSync(homeDir, { recursive: true });
+            try {
+              const out = execFileSync(
+                process.execPath,
+                ["scripts/install-all.js", "--dry-run", "--no-pull", "--json"],
+                {
+                  encoding: "utf8",
+                  env: {
+                    ...process.env,
+                    HOME: homeDir,
+                    USERPROFILE: homeDir,
+                    CREW_CONFIG_DIR: crewDir,
+                    XDG_CONFIG_HOME: path.join(homeDir, ".config"),
+                  },
+                }
+              );
+              const report = JSON.parse(out);
+              if (report.plugin !== "infrasmith" || report.dryRun !== true || report.harnessesTotal !== 9) {
+                console.error("Unexpected dry-run JSON report:", report);
+                process.exit(1);
+              }
+              if (fs.existsSync(crewDir)) {
+                console.error("Dry-run unexpectedly created CREW_CONFIG_DIR");
+                process.exit(1);
+              }
+              console.log(`Installer dry-run smoke check passed (v${report.version}, ${report.harnessesTotal} harnesses).`);
+            } finally {
+              fs.rmSync(tmp, { recursive: true, force: true });
+            }
+          '

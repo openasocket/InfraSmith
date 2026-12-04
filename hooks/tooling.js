@@ -12,6 +12,18 @@ const VALID_TOOLING_MODE_SET = new Set(VALID_TOOLING_MODES);
 const MAX_CONFIG_JSON_BYTES = 512 * 1024;
 const MAX_PROMPT_DOC_BYTES = 128 * 1024;
 const SAFE_WIN_PATHEXT = new Set(['.exe', '.cmd', '.bat']);
+const DEFAULT_WIN_PATHEXT = Object.freeze(['.exe', '.cmd', '.bat']);
+
+function resolveWindowsPathExts(pathext) {
+  if (typeof pathext !== 'string' || !pathext.trim()) {
+    return [...DEFAULT_WIN_PATHEXT];
+  }
+  const filtered = pathext
+    .split(';')
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => SAFE_WIN_PATHEXT.has(e));
+  return filtered.length > 0 ? filtered : [...DEFAULT_WIN_PATHEXT];
+}
 
 function getHomeDir(env = process.env) {
   return (env && (env.HOME || env.USERPROFILE)) || os.homedir();
@@ -201,13 +213,7 @@ function findExecutableInPathEnv(binaryName, env = process.env) {
   const isWin = process.platform === 'win32';
   const sep = isWin ? ';' : ':';
   const dirs = pathRaw.split(sep).filter(Boolean);
-  const exts = isWin
-    ? (safeEnv.PATHEXT
-        ? safeEnv.PATHEXT.split(';')
-            .map((e) => e.trim().toLowerCase())
-            .filter((e) => SAFE_WIN_PATHEXT.has(e))
-        : ['.exe', '.cmd', '.bat'])
-    : [''];
+  const exts = isWin ? resolveWindowsPathExts(safeEnv.PATHEXT) : [''];
 
   for (const dir of dirs) {
     for (const ext of exts) {
@@ -215,7 +221,9 @@ function findExecutableInPathEnv(binaryName, env = process.env) {
       try {
         const st = fs.statSync(candidate);
         if (!st.isFile()) continue;
-        if (!isWin && (st.mode & 0o111) === 0) continue;
+        if (!isWin) {
+          fs.accessSync(candidate, fs.constants.X_OK);
+        }
         return candidate;
       } catch {
         continue;
@@ -393,6 +401,7 @@ module.exports = {
   readCrewRegistryTooling,
   isStDisabledEnv,
   resolveToolingIntegrationOptions,
+  resolveWindowsPathExts,
   findExecutableInPathEnv,
   probeToolingEnvironment,
   evaluateRuntimeTooling,

@@ -4,7 +4,7 @@
 /**
  * InfraSmith (Zero-Downtime Zack / Zero-Downtime Zoe) — Zero-Dependency Visual Asset Generator
  *
- * Pure Node.js (`fs`, `path`, `zlib`) deterministic generator for InfraSmith's authentic
+ * Pure Node.js (`fs`, `path`, `zlib`, `crypto`) deterministic generator for InfraSmith's authentic
  * Dark-Only 2 a.m. NOC / Grafana Wall visual identity (`#06090D` obsidian slate, `#22C55E`
  * healthy probe green, `#38BDF8` telemetry cyan, `#F59E0B` FinOps amber) paired with Didot
  * `C✦` / `Crew✦` display typography harmony, plus high-contrast light-surface compatibility
@@ -18,13 +18,14 @@
  *   - ICOs:   assets/favicon.ico, favicon.ico
  */
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
 const ROOT = path.resolve(__dirname, '..');
-const ASSETS_DIR = path.join(ROOT, 'assets');
-const ICONS_DIR = path.join(ASSETS_DIR, 'icons');
+const MONO_FONT_FAMILY =
+  "'SFMono-Regular', Menlo, 'DejaVu Sans Mono', 'Liberation Mono', Consolas, 'Courier New', monospace";
 
 const PALETTE = {
   dark: {
@@ -61,15 +62,34 @@ function escapeXml(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function assertSafeXmlComment(text) {
+  const str = String(text);
+  if (str.includes('--') || str.endsWith('-')) {
+    throw new Error(`Invalid XML comment content: ${JSON.stringify(str)}`);
+  }
+  return str;
+}
+
+function xmlComment(text) {
+  return `<!-- ${assertSafeXmlComment(text)} -->`;
+}
+
+function safeIdSegment(value, fallback) {
+  const str = String(value || '');
+  return /^[a-z0-9-]+$/.test(str) ? str : fallback;
 }
 
 function getVariantSpec(surface, persona) {
-  const p = PALETTE[surface === 'light' ? 'light' : 'dark'];
+  const normalizedSurface = surface === 'light' ? 'light' : 'dark';
+  const p = PALETTE[normalizedSurface];
   if (persona === 'zack') {
     return {
       ...p,
-      surface,
+      surface: normalizedSurface,
       persona: 'zack',
       primary: p.green,
       secondary: p.cyan,
@@ -83,7 +103,7 @@ function getVariantSpec(surface, persona) {
   if (persona === 'zoe') {
     return {
       ...p,
-      surface,
+      surface: normalizedSurface,
       persona: 'zoe',
       primary: p.cyan,
       secondary: p.amber,
@@ -96,7 +116,7 @@ function getVariantSpec(surface, persona) {
   }
   return {
     ...p,
-    surface,
+    surface: normalizedSurface,
     persona: 'crew',
     primary: p.green,
     secondary: p.cyan,
@@ -110,7 +130,9 @@ function getVariantSpec(surface, persona) {
 
 function renderLogoSvg(surface, persona) {
   const v = getVariantSpec(surface, persona);
-  const idPrefix = `is-logo-${surface}-${persona}`;
+  const safeSurface = v.surface === 'light' ? 'light' : 'dark';
+  const safePersona = safeIdSegment(v.persona, 'crew');
+  const idPrefix = `is-logo-${safeSurface}-${safePersona}`;
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" width="640" height="160" role="img" aria-label="InfraSmith ${escapeXml(v.subtitle)}">`,
     '  <defs>',
@@ -130,7 +152,7 @@ function renderLogoSvg(surface, persona) {
     `  <rect x="2" y="2" width="636" height="156" rx="18" fill="url(#${idPrefix}-bg)" stroke="${v.border}" stroke-width="2"/>`,
     `  <rect x="3" y="3" width="634" height="154" rx="17" fill="url(#${idPrefix}-grid)"/>`,
     `  <rect x="20" y="16" width="600" height="3" rx="1.5" fill="url(#${idPrefix}-accent)"/>`,
-    '  <!-- Left NOC Crest Emblem -->',
+    `  ${xmlComment('Left NOC Crest Emblem')}`,
     '  <g transform="translate(30, 32)">',
     `    <rect x="0" y="0" width="96" height="96" rx="20" fill="${v.panelAlt}" stroke="${v.border}" stroke-width="1.8"/>`,
     `    <polygon points="48,10 81,29 81,67 48,86 15,67 15,29" fill="none" stroke="${v.primary}" stroke-width="2.4"/>`,
@@ -141,7 +163,7 @@ function renderLogoSvg(surface, persona) {
     `      <path d="${NORTH_STAR_PATH}" fill="${v.tertiary}"/>`,
     '    </g>',
     '  </g>',
-    '  <!-- Didot House Wordmark & Telemetry Readout -->',
+    `  ${xmlComment('Didot House Wordmark & Telemetry Readout')}`,
     `  <text x="148" y="79" font-family="Didot, 'Bodoni MT', 'Playfair Display', Georgia, serif" font-size="48" font-weight="700" letter-spacing="1.2" fill="${v.ink}">InfraSmith</text>`,
     '  <g transform="translate(396, 44) scale(0.85)">',
     `    <path d="${NORTH_STAR_PATH}" fill="${v.tertiary}"/>`,
@@ -149,9 +171,9 @@ function renderLogoSvg(surface, persona) {
     `  <text x="424" y="62" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="18" font-weight="700" letter-spacing="1.6" fill="${v.muted}">Crew</text>`,
     `  <rect x="478" y="45" width="136" height="22" rx="11" fill="${v.panelAlt}" stroke="${v.primary}" stroke-width="1.2"/>`,
     `  <circle cx="493" cy="56" r="4" fill="${v.primary}"/>`,
-    `  <text x="504" y="60" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="${v.ink}">${escapeXml(v.shortTag)}</text>`,
-    `  <text x="150" y="106" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" letter-spacing="1.4" fill="${v.secondary}">${escapeXml(v.subtitle)}</text>`,
-    `  <text x="150" y="131" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="${v.muted}">${escapeXml(v.metricLine)}</text>`,
+    `  <text x="504" y="60" font-family="${MONO_FONT_FAMILY}" font-size="10.5" font-weight="700" fill="${v.ink}">${escapeXml(v.shortTag)}</text>`,
+    `  <text x="150" y="106" font-family="${MONO_FONT_FAMILY}" font-size="12.5" font-weight="700" letter-spacing="1.4" fill="${v.secondary}">${escapeXml(v.subtitle)}</text>`,
+    `  <text x="150" y="131" font-family="${MONO_FONT_FAMILY}" font-size="10.5" letter-spacing="0.8" fill="${v.muted}">${escapeXml(v.metricLine)}</text>`,
     '</svg>',
   ].join('\n');
 }
@@ -159,15 +181,15 @@ function renderLogoSvg(surface, persona) {
 function renderBadgeSvg(surface, persona) {
   const v = getVariantSpec(surface, persona);
   const label =
-    persona === 'zack'
+    v.persona === 'zack'
       ? 'Zero-Downtime Zack'
-      : persona === 'zoe'
+      : v.persona === 'zoe'
         ? 'Zero-Downtime Zoe'
         : 'InfraSmith';
   const rightText =
-    persona === 'zack'
+    v.persona === 'zack'
       ? 'IAC · <60S ROLLBACK · CAP'
-      : persona === 'zoe'
+      : v.persona === 'zoe'
         ? 'ENCLAVE · CANARY · CAP'
         : 'IAC · ROLLBACK · FINOPS';
 
@@ -181,18 +203,20 @@ function renderBadgeSvg(surface, persona) {
     `    <path d="${NORTH_STAR_PATH}" fill="${v.tertiary}"/>`,
     '  </g>',
     `  <text x="48" y="26.5" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="14.5" font-weight="700" fill="${v.ink}">${escapeXml(label)}</text>`,
-    `  <text x="180" y="26" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="${v.secondary}">${escapeXml(rightText)}</text>`,
+    `  <text x="180" y="26" font-family="${MONO_FONT_FAMILY}" font-size="10.5" font-weight="700" letter-spacing="0.6" fill="${v.secondary}">${escapeXml(rightText)}</text>`,
     '</svg>',
   ].join('\n');
 }
 
 function renderSealSvg(surface, persona) {
   const v = getVariantSpec(surface, persona);
-  const idPrefix = `is-seal-${surface}-${persona}`;
+  const safeSurface = v.surface === 'light' ? 'light' : 'dark';
+  const safePersona = safeIdSegment(v.persona, 'crew');
+  const idPrefix = `is-seal-${safeSurface}-${safePersona}`;
   const bottomTag =
-    persona === 'zack'
+    v.persona === 'zack'
       ? 'ZERO-DOWNTIME ZACK'
-      : persona === 'zoe'
+      : v.persona === 'zoe'
         ? 'ZERO-DOWNTIME ZOE'
         : 'SHIP & RUN · CREW✦';
 
@@ -214,16 +238,17 @@ function renderSealSvg(surface, persona) {
     `    <path d="${NORTH_STAR_PATH}" fill="${v.tertiary}"/>`,
     '  </g>',
     `  <text x="120" y="96" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="16" font-weight="700" letter-spacing="1.2" fill="${v.ink}">INFRASMITH</text>`,
-    `  <text x="120" y="156" text-anchor="middle" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="9.5" font-weight="700" letter-spacing="0.9" fill="${v.secondary}">${escapeXml(bottomTag)}</text>`,
-    `  <text x="120" y="172" text-anchor="middle" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="8.5" letter-spacing="0.8" fill="${v.muted}">IAC · ROLLBACK · FINOPS</text>`,
+    `  <text x="120" y="156" text-anchor="middle" font-family="${MONO_FONT_FAMILY}" font-size="9.5" font-weight="700" letter-spacing="0.9" fill="${v.secondary}">${escapeXml(bottomTag)}</text>`,
+    `  <text x="120" y="172" text-anchor="middle" font-family="${MONO_FONT_FAMILY}" font-size="8.5" letter-spacing="0.8" fill="${v.muted}">IAC · ROLLBACK · FINOPS</text>`,
     '</svg>',
   ].join('\n');
 }
 
 function renderIconSvg(persona) {
   const v = getVariantSpec('dark', persona);
-  const idPrefix = `is-icon-${persona}`;
-  const label = persona === 'zoe' ? 'Zero-Downtime Zoe Icon' : 'Zero-Downtime Zack Icon';
+  const safePersona = safeIdSegment(v.persona, 'crew');
+  const idPrefix = `is-icon-${safePersona}`;
+  const label = v.persona === 'zoe' ? 'Zero-Downtime Zoe Icon' : 'Zero-Downtime Zack Icon';
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="InfraSmith ${escapeXml(label)}">`,
     '  <defs>',
@@ -238,7 +263,7 @@ function renderIconSvg(persona) {
     '    </linearGradient>',
     '  </defs>',
     `  <rect x="20" y="20" width="472" height="472" rx="108" fill="url(#${idPrefix}-bg)" stroke="#1E2D3D" stroke-width="6"/>`,
-    '  <!-- Subtle 2 a.m. NOC grid -->',
+    `  ${xmlComment('Subtle 2 a.m. NOC grid')}`,
     '  <g stroke="#182433" stroke-width="2" opacity="0.6">',
     '    <line x1="60" y1="140" x2="452" y2="140"/>',
     '    <line x1="60" y1="256" x2="452" y2="256"/>',
@@ -249,15 +274,15 @@ function renderIconSvg(persona) {
     '  </g>',
     `  <polygon points="256,64 416,156 416,356 256,448 96,356 96,156" fill="#0B1117" stroke="url(#${idPrefix}-ring)" stroke-width="14" stroke-linejoin="round"/>`,
     `  <polygon points="256,96 388,172 388,340 256,416 124,340 124,172" fill="none" stroke="${v.secondary}" stroke-width="4" opacity="0.55"/>`,
-    '  <!-- Live zero-downtime readiness probe waveform -->',
+    `  ${xmlComment('Live zero-downtime readiness probe waveform')}`,
     `  <polyline points="118,266 184,266 212,188 248,334 286,204 318,266 394,266" fill="none" stroke="${v.primary}" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>`,
     `  <circle cx="394" cy="266" r="14" fill="${v.primary}"/>`,
-    '  <!-- Crew Polaris North Star (✦) -->',
+    `  ${xmlComment('Crew Polaris North Star (✦)')}`,
     '  <g transform="translate(306, 98) scale(3.4)">',
     `    <path d="${NORTH_STAR_PATH}" fill="${v.tertiary}"/>`,
     '  </g>',
-    '  <!-- Didot C✦ / Z monogram pill -->',
-    `  <text x="256" y="400" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="38" font-weight="700" letter-spacing="4" fill="#F8FAFC">${persona === 'zoe' ? 'ZOE' : 'ZACK'}</text>`,
+    `  ${xmlComment('Didot C✦ / Z monogram pill')}`,
+    `  <text x="256" y="400" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="38" font-weight="700" letter-spacing="4" fill="#F8FAFC">${v.persona === 'zoe' ? 'ZOE' : 'ZACK'}</text>`,
     '</svg>',
   ].join('\n');
 }
@@ -618,6 +643,78 @@ function encodeIco(frames) {
   return Buffer.concat([header, ...entries, ...frames.map((f) => f.data)]);
 }
 
+function writeFileAtomic(fullPath, data) {
+  const dir = path.dirname(fullPath);
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    const st = fs.lstatSync(fullPath);
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing to overwrite symlink target: ${fullPath}`);
+    }
+  } catch (err) {
+    if (err && err.code !== 'ENOENT') throw err;
+  }
+
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(fullPath)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+  );
+  const flags =
+    fs.constants.O_WRONLY |
+    fs.constants.O_CREAT |
+    fs.constants.O_EXCL |
+    (fs.constants.O_NOFOLLOW || 0);
+  let fd;
+  let created = false;
+  try {
+    fd = fs.openSync(tmpPath, flags, 0o644);
+    created = true;
+    const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8');
+    let offset = 0;
+    while (offset < buf.length) {
+      const writtenBytes = fs.writeSync(fd, buf, offset, buf.length - offset);
+      if (writtenBytes <= 0) {
+        throw new Error(`Short write to temporary asset file: ${tmpPath}`);
+      }
+      offset += writtenBytes;
+    }
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(tmpPath, fullPath);
+    created = false;
+  } catch (err) {
+    const cleanupErrors = [];
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch (closeErr) {
+        if (!closeErr || closeErr.code !== 'EBADF') {
+          cleanupErrors.push(closeErr);
+          process.stderr.write(
+            `[build-assets] warning: failed to close temp fd for ${tmpPath}: ${closeErr && closeErr.message ? closeErr.message : String(closeErr)}\n`
+          );
+        }
+      }
+    }
+    if (created) {
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch (unlinkErr) {
+        if (!unlinkErr || unlinkErr.code !== 'ENOENT') {
+          cleanupErrors.push(unlinkErr);
+          process.stderr.write(
+            `[build-assets] warning: failed to unlink temp file ${tmpPath}: ${unlinkErr && unlinkErr.message ? unlinkErr.message : String(unlinkErr)}\n`
+          );
+        }
+      }
+    }
+    if (cleanupErrors.length > 0 && err && typeof err === 'object' && Object.isExtensible(err)) {
+      err.cleanupError = cleanupErrors.length === 1 ? cleanupErrors[0] : cleanupErrors;
+    }
+    throw err;
+  }
+}
+
 function buildAllAssets(rootDir = ROOT) {
   const assetsDir = path.join(rootDir, 'assets');
   const iconsDir = path.join(assetsDir, 'icons');
@@ -626,14 +723,12 @@ function buildAllAssets(rootDir = ROOT) {
   const written = [];
   const writeSvg = (relPath, svg) => {
     const fullPath = path.join(rootDir, relPath);
-    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-    fs.writeFileSync(fullPath, svg.trim(), 'utf8');
+    writeFileAtomic(fullPath, svg.trim());
     written.push(relPath);
   };
   const writeBin = (relPath, buf) => {
     const fullPath = path.join(rootDir, relPath);
-    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-    fs.writeFileSync(fullPath, buf);
+    writeFileAtomic(fullPath, buf);
     written.push(relPath);
   };
 
@@ -696,6 +791,9 @@ if (require.main === module) {
 
 module.exports = {
   buildAllAssets,
+  escapeXml,
+  assertSafeXmlComment,
+  writeFileAtomic,
   renderLogoSvg,
   renderBadgeSvg,
   renderSealSvg,

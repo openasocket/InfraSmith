@@ -84,6 +84,12 @@ test('registry (a): crew-persona.json matches locked §4.5 schema, package.json 
   assert.equal(manifest.memoryNamespace, 'memory/agents/infrasmith');
   assert.equal(manifest.enclaveAware, true);
   assert.equal(manifest.installerScript, 'scripts/install-all.js');
+  assert.deepEqual(manifest.installerTargets, {
+    schemaVersion: 1,
+    flag: '--harness',
+    format: 'csv',
+    harnesses: ['claude', 'codex', 'copilot', 'grok', 'antigravity', 'gemini', 'pi', 'opencode', 'cursor'],
+  });
 
   const validated = ensemble.validatePersonaDescriptor(manifest, raw);
   assert.equal(validated.ok, true);
@@ -171,7 +177,15 @@ test('registry (b): install-all writes $CREW_CONFIG_DIR/registry/personas/infras
 
     const registeredDesc = JSON.parse(fs.readFileSync(descriptorPath, 'utf8'));
     const repoManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'crew-persona.json'), 'utf8'));
-    assert.deepEqual(registeredDesc, repoManifest);
+    assert.ok(repoManifest.installerTargets, 'repo crew-persona.json must keep installerTargets intact');
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(registeredDesc, 'installerTargets'),
+      false,
+      'drop-in registry descriptor must strip installerTargets for Rust deny_unknown_fields compatibility'
+    );
+    const expectedRegistered = { ...repoManifest };
+    delete expectedRegistered.installerTargets;
+    assert.deepEqual(registeredDesc, expectedRegistered);
 
     // Presence event is <4096B LF-only JSONL with exact schema
     const presenceRaw = fs.readFileSync(presencePath, 'utf8');
@@ -186,7 +200,7 @@ test('registry (b): install-all writes $CREW_CONFIG_DIR/registry/personas/infras
     assert.equal(evt.event, 'installed');
     assert.equal(evt.id, 'infrasmith');
     assert.equal(evt.handle, 'InfraSmith');
-    assert.equal(evt.version, '0.1.5');
+    assert.equal(evt.version, '0.1.6');
     assert.equal(evt.pipelinePriority, 70);
     assert.equal(evt.storeFile, '.infrasmith.json');
 
@@ -582,6 +596,204 @@ test('registry (e): all 5 hostile guard.js vectors (aiM, aiU, sib, uEs, b64) are
       );
       assert.match(parsed.hookSpecificOutput.permissionDecisionReason, v.reasonRe);
     }
+  } finally {
+    sb.cleanup();
+  }
+});
+
+// ============================================================================
+// (f) Selective harness targeting (--harness / --harnesses), display labels,
+//     fail-closed validation, and Rust-safe drop-in descriptor stripping
+// ============================================================================
+
+test('registry (f): --harness / --harnesses CLI parsing, help text, display labels, and fail-closed validation', () => {
+  // Valid repeatable and comma-separated forms across all 4 flag variants
+  assert.equal(installer.parseCliArgs([]).harnesses, null);
+  assert.deepEqual(installer.parseCliArgs(['--harness', 'claude']).harnesses, ['claude']);
+  assert.deepEqual(installer.parseCliArgs(['--harness=claude,codex']).harnesses, ['claude', 'codex']);
+  assert.deepEqual(installer.parseCliArgs(['--harnesses', 'copilot,grok']).harnesses, ['copilot', 'grok']);
+  assert.deepEqual(installer.parseCliArgs(['--harnesses=antigravity,gemini']).harnesses, ['antigravity', 'gemini']);
+  assert.deepEqual(
+    installer.parseCliArgs(['--harness', 'pi', '--harness=opencode,cursor', '--harnesses', 'claude,pi']).harnesses,
+    ['pi', 'opencode', 'cursor', 'claude']
+  );
+
+  // All 8 canonical harnesses + cursor have non-empty display labels (never undefined)
+  assert.deepEqual(installer.VALID_HARNESS_IDS, [
+    'claude',
+    'codex',
+    'copilot',
+    'grok',
+    'antigravity',
+    'gemini',
+    'pi',
+    'opencode',
+    'cursor',
+  ]);
+  for (const id of installer.VALID_HARNESS_IDS) {
+    assert.equal(typeof installer.HARNESS_DISPLAY_NAMES[id], 'string');
+    assert.ok(installer.HARNESS_DISPLAY_NAMES[id].length > 0);
+    assert.equal(installer.HARNESS_DISPLAY_NAMES[id].includes('undefined'), false);
+  }
+  assert.equal(installer.HARNESS_DISPLAY_NAMES.cursor, 'Cursor');
+
+  // Reject unknown, mixed-case, missing, and empty values
+  const invalidArgvs = [
+    ['--harness'],
+    ['--harnesses'],
+    ['--harness='],
+    ['--harnesses='],
+    ['--harness', ''],
+    ['--harness', '   '],
+    ['--harness', 'claude,'],
+    ['--harness', ',claude'],
+    ['--harness', 'claude,,codex'],
+    ['--harness', 'bogus'],
+    ['--harness=claude,bogus'],
+    ['--harnesses=bogus'],
+    ['--harness', 'Claude'],
+    ['--harness', '--dry-run'],
+  ];
+  for (const badArgv of invalidArgvs) {
+    assert.throws(
+      () => installer.parseCliArgs(badArgv),
+      /Unknown harness|Missing value|Empty value|Empty harness entry/,
+      `expected parseCliArgs(${JSON.stringify(badArgv)}) to throw`
+    );
+  }
+
+  // CLI subprocess fails closed with exit code 1 on --harness bogus
+  const installScript = path.join(ROOT, 'scripts', 'install-all.js');
+  const sb = makeSandbox('infrasmith-harness-bad-');
+  try {
+    let exitCode = 0;
+    let stderr = '';
+    try {
+      execFileSync(process.execPath, [installScript, '--harness', 'bogus', '--no-pull'], {
+        encoding: 'utf8',
+        env: sb.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      exitCode = err.status;
+      stderr = String(err.stderr || '');
+    }
+    assert.equal(exitCode, 1, 'CLI must exit 1 on invalid --harness bogus');
+    assert.match(stderr, /Unknown harness "bogus"/);
+    assert.equal(fs.existsSync(sb.crewDir), false, 'failed CLI invocation must not write registry files');
+
+    // --help documents --harness <id[,id...]>
+    const helpOut = execFileSync(process.execPath, [installScript, '--help'], {
+      encoding: 'utf8',
+      env: sb.env,
+    });
+    assert.ok(helpOut.includes('--harness <id[,id...]>'), '--help must document --harness <id[,id...]>');
+    assert.ok(helpOut.includes('--harnesses'), '--help must document --harnesses alias');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('registry (g): scripts/install-all.js --harness claude targets ONLY claude, leaves all other harnesses untouched, and strips installerTargets from registry descriptor', () => {
+  const sb = makeSandbox('infrasmith-harness-only-');
+  try {
+    // Seed ALL 9 harness directories in isolated HOME
+    const claudeDir = path.join(sb.homeDir, '.claude');
+    const codexDir = path.join(sb.homeDir, '.codex');
+    const copilotDir = path.join(sb.homeDir, '.copilot');
+    const grokDir = path.join(sb.homeDir, '.grok');
+    const agyPluginsDir = path.join(sb.homeDir, '.gemini', 'config', 'plugins');
+    const geminiExtDir = path.join(sb.homeDir, '.gemini', 'extensions');
+    const piExtDir = path.join(sb.homeDir, '.pi', 'agent', 'extensions');
+    const opencodeDir = path.join(sb.homeDir, '.config', 'opencode');
+    const cursorDir = path.join(sb.homeDir, '.cursor');
+
+    for (const d of [
+      claudeDir,
+      codexDir,
+      copilotDir,
+      grokDir,
+      agyPluginsDir,
+      geminiExtDir,
+      piExtDir,
+      opencodeDir,
+      cursorDir,
+    ]) {
+      fs.mkdirSync(d, { recursive: true });
+    }
+
+    const sentinelClaudeSettings = JSON.stringify({ enabledPlugins: { 'rainmaker@rainmaker': true } }) + '\n';
+    const sentinelCodexToml = '[plugins."rainmaker@rainmaker"]\nenabled = true\n';
+    const sentinelGrokToml = '[plugins]\nenabled = ["rainmaker"]\n';
+    const sentinelCursorHooks = JSON.stringify({ version: 1, hooks: { sessionStart: [] } }) + '\n';
+
+    fs.writeFileSync(path.join(claudeDir, 'settings.json'), sentinelClaudeSettings, 'utf8');
+    fs.writeFileSync(path.join(codexDir, 'config.toml'), sentinelCodexToml, 'utf8');
+    fs.writeFileSync(path.join(grokDir, 'config.toml'), sentinelGrokToml, 'utf8');
+    fs.writeFileSync(path.join(cursorDir, 'hooks.json'), sentinelCursorHooks, 'utf8');
+
+    const installScript = path.join(ROOT, 'scripts', 'install-all.js');
+    const stdout = execFileSync(
+      process.execPath,
+      [installScript, '--harness', 'claude', '--no-pull'],
+      {
+        encoding: 'utf8',
+        env: sb.env,
+      }
+    );
+
+    // Output has clean labels (never "undefined (cursor)") and reports Claude Code synced
+    assert.equal(stdout.includes('undefined'), false, `output must never contain "undefined":\n${stdout}`);
+    assert.ok(stdout.includes('Claude Code'), 'output must include Claude Code label');
+    assert.ok(stdout.includes('Cursor'), 'output must include Cursor label');
+    assert.ok(stdout.includes('skipped (not selected)'), 'output must report skipped unselected harnesses');
+
+    // Claude WAS synced
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    assert.equal(
+      fs.existsSync(path.join(claudeDir, 'plugins', 'cache', 'infrasmith', 'infrasmith', pkg.version, 'package.json')),
+      true,
+      'Claude cache must be synced'
+    );
+    const claudeSettingsAfter = JSON.parse(fs.readFileSync(path.join(claudeDir, 'settings.json'), 'utf8'));
+    assert.equal(claudeSettingsAfter.enabledPlugins['infrasmith@infrasmith'], true);
+    assert.equal(claudeSettingsAfter.enabledPlugins['rainmaker@rainmaker'], true);
+
+    // ALL 8 unselected harnesses are 100% untouched
+    assert.deepEqual(fs.readdirSync(codexDir), ['config.toml']);
+    assert.equal(fs.readFileSync(path.join(codexDir, 'config.toml'), 'utf8'), sentinelCodexToml);
+    assert.deepEqual(fs.readdirSync(copilotDir), []);
+    assert.deepEqual(fs.readdirSync(grokDir), ['config.toml']);
+    assert.equal(fs.readFileSync(path.join(grokDir, 'config.toml'), 'utf8'), sentinelGrokToml);
+    assert.deepEqual(fs.readdirSync(agyPluginsDir), []);
+    assert.equal(fs.existsSync(path.join(sb.homeDir, '.gemini', 'GEMINI.md')), false);
+    assert.deepEqual(fs.readdirSync(geminiExtDir), []);
+    assert.deepEqual(fs.readdirSync(piExtDir), []);
+    assert.deepEqual(fs.readdirSync(opencodeDir), []);
+    assert.deepEqual(fs.readdirSync(cursorDir), ['hooks.json']);
+    assert.equal(fs.readFileSync(path.join(cursorDir, 'hooks.json'), 'utf8'), sentinelCursorHooks);
+
+    // Drop-in registry descriptor exists and has installerTargets stripped
+    const descriptorPath = path.join(sb.crewDir, 'registry', 'personas', 'infrasmith.json');
+    assert.equal(fs.existsSync(descriptorPath), true, 'registry descriptor must be written');
+    const dropIn = JSON.parse(fs.readFileSync(descriptorPath, 'utf8'));
+    assert.equal(Object.prototype.hasOwnProperty.call(dropIn, 'installerTargets'), false);
+    assert.equal(dropIn.id, 'infrasmith');
+    assert.equal(dropIn.version, pkg.version);
+
+    // Repo crew-persona.json still keeps installerTargets intact
+    const repoManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'crew-persona.json'), 'utf8'));
+    assert.deepEqual(repoManifest.installerTargets.harnesses, [
+      'claude',
+      'codex',
+      'copilot',
+      'grok',
+      'antigravity',
+      'gemini',
+      'pi',
+      'opencode',
+      'cursor',
+    ]);
   } finally {
     sb.cleanup();
   }

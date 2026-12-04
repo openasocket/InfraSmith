@@ -18,7 +18,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createHash } = require('crypto');
+const { createHash, randomBytes } = require('crypto');
 
 const VALID_LEVELS = new Set(['lite', 'full', 'paranoid']);
 
@@ -97,23 +97,90 @@ function crewSessionStateDir(env = process.env) {
   return path.join(os.tmpdir(), `crew-sessions-${uid}`);
 }
 
-function atomicWriteJson(filePath, data) {
+function assertNotSymlinkTarget(filePath) {
+  let lst;
   try {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-    const suffix = `${process.pid}.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`;
-    const tmp = `${filePath}.${suffix}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
-    fs.renameSync(tmp, filePath);
-  } catch { /* best-effort */ }
+    lst = fs.lstatSync(filePath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return;
+    throw err;
+  }
+  if (lst.isSymbolicLink()) {
+    const err = new Error(`Refusing to overwrite symlink target: ${filePath}`);
+    err.code = 'ELOOP';
+    throw err;
+  }
 }
 
-function readJsonSafe(filePath) {
+function atomicWriteFileSafe(filePath, content, mode = 0o600) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  assertNotSymlinkTarget(filePath);
+  const suffix = `${process.pid}.${Date.now().toString(36)}.${randomBytes(6).toString('hex')}`;
+  const tmp = `${filePath}.${suffix}.tmp`;
+  const buf = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8');
+  const flags =
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0);
+  let fd = null;
   try {
-    if (!filePath || !fs.existsSync(filePath)) return null;
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : null;
+    fd = fs.openSync(tmp, flags, mode);
+    let offset = 0;
+    while (offset < buf.length) {
+      const written = fs.writeSync(fd, buf, offset, buf.length - offset);
+      if (written <= 0) {
+        throw new Error('Short write while writing temp file');
+      }
+      offset += written;
+    }
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    assertNotSymlinkTarget(filePath);
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+    throw err;
+  }
+}
+
+function atomicWriteJson(filePath, data) {
+  atomicWriteFileSafe(filePath, JSON.stringify(data), 0o600);
+}
+
+function readJsonSafe(filePath, maxBytes = 1024 * 1024) {
+  if (!filePath) return null;
+  let fd = null;
+  try {
+    if (!fs.constants.O_NOFOLLOW) {
+      const lst = fs.lstatSync(filePath);
+      if (lst.isSymbolicLink()) return null;
+    }
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.size === 0 || st.size > maxBytes) return null;
+    const buf = Buffer.alloc(st.size);
+    let offset = 0;
+    while (offset < st.size) {
+      const n = fs.readSync(fd, buf, offset, st.size - offset, offset);
+      if (n === 0) break;
+      offset += n;
+    }
+    const parsed = JSON.parse(buf.subarray(0, offset).toString('utf8'));
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
   }
 }
 
@@ -138,7 +205,11 @@ function writeCrewSessionState(sessionId, patch, env = process.env) {
   if (!file) return null;
   const cur = readJsonSafe(file) || {};
   const next = { ...cur, ...patch, updatedAt: Date.now() };
-  atomicWriteJson(file, next);
+  try {
+    atomicWriteJson(file, next);
+  } catch {
+    /* best-effort */
+  }
   return next;
 }
 
@@ -151,7 +222,11 @@ function writePersonaSessionState(personaId, sessionId, patch, env = process.env
   if (!file) return null;
   const cur = readJsonSafe(file) || {};
   const next = { ...cur, ...patch, updatedAt: Date.now() };
-  atomicWriteJson(file, next);
+  try {
+    atomicWriteJson(file, next);
+  } catch {
+    /* best-effort */
+  }
   return next;
 }
 
@@ -487,8 +562,7 @@ function isHydrated(personaId, sessionId, stateDirPath) {
 function markHydrated(personaId, sessionId, stateDirPath) {
   if (!stateDirPath) return;
   try {
-    fs.mkdirSync(stateDirPath, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(hydrationMarker(stateDirPath, personaId, sessionId), '1', { mode: 0o600 });
+    atomicWriteFileSafe(hydrationMarker(stateDirPath, personaId, sessionId), '1', 0o600);
   } catch { /* best-effort */ }
 }
 
@@ -507,6 +581,8 @@ module.exports = {
   normalizeLevelValue,
   isTruthyEnv,
   crewSessionStateDir,
+  atomicWriteJson,
+  hydrationMarker,
   readCrewSessionState,
   writeCrewSessionState,
   readPersonaSessionState,

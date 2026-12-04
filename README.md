@@ -37,7 +37,7 @@
 | **Canonical Wire Blocks** | **`[INFRASMITH-DEPLOY]`** · **`[CREW-PUSHBACK]`** · **`[CREW-SYNC]`** |
 | **Automation Engine** | **Crew Spark (`✦`)** (`.crew/sparks.yaml`, `crew spark`, optional `.maestro/cue.yaml` read-fallback compat) |
 
-The core operational ruleset lives in [`AGENTS.md`](AGENTS.md) (`<= 110` lines) and mirrors `skills/infrasmith/SKILL.md`. The full 13-persona wire protocol, 8-harness contract, and unified `$CREW_CONFIG_DIR` 3-Tier Memory specification live in [`CREW_PROTOCOL.md`](CREW_PROTOCOL.md).
+The core operational ruleset lives in [`AGENTS.md`](AGENTS.md) (`<= 110` lines) and mirrors `skills/infrasmith/SKILL.md`. The full 13-persona wire protocol, 9-harness contract (8 Crew-registered `HarnessKind`s + Cursor), and unified `$CREW_CONFIG_DIR` 3-Tier Memory specification live in [`CREW_PROTOCOL.md`](CREW_PROTOCOL.md). For full installer flags and per-harness setup details, see [`INSTALL.md`](INSTALL.md).
 
 ---
 
@@ -108,9 +108,9 @@ InfraSmith implements the Crew Universe **3-Tier Memory & Self-Improvement Frame
 
 ---
 
-## Target 8-Harness Support & Install
+## Target 9-Harness Support & Install
 
-InfraSmith installs across all 8 compatible AI coding agent harnesses via one hermetic command (`shell: false` everywhere, safe `.cmd` shim resolution, `^[a-z0-9-]+$` Grok TOML merge, superseded cache pruning):
+InfraSmith installs across all **9 supported AI coding agent harnesses** (the 8 Crew-registered `HarnessKind`s plus Cursor) via one hermetic command (`shell: false` everywhere, safe `.cmd` shim resolution, `^[a-z0-9-]+$` Grok TOML merge, superseded cache pruning). See [`INSTALL.md`](INSTALL.md) for all installer flags, exact destinations, plugin cache hygiene, Antigravity 1x/4x mode, and standalone standby activation.
 
 ```bash
 node scripts/install-all.js
@@ -124,19 +124,20 @@ node scripts/install-all.js --dry-run
 | **OpenAI Codex** | `codex plugin marketplace add openasocket/InfraSmith && codex plugin add infrasmith@infrasmith` |
 | **GitHub Copilot CLI** | `copilot plugin marketplace add openasocket/InfraSmith && copilot plugin install infrasmith@infrasmith` |
 | **Grok CLI** | `grok plugin install openasocket/InfraSmith --trust` |
-| **Antigravity CLI** | `agy plugin install https://github.com/openasocket/InfraSmith` |
+| **Antigravity CLI / IDE** | `agy plugin install https://github.com/openasocket/InfraSmith` |
 | **Gemini CLI** | `gemini extensions install https://github.com/openasocket/InfraSmith` |
 | **Pi / Oh My Pi** | `pi install https://github.com/openasocket/InfraSmith` |
 | **OpenCode / Kilo Code** | Synced automatically to `~/.config/opencode/plugins/infrasmith.mjs` via `scripts/install-all.js` |
+| **Cursor** | Synced automatically to `~/.cursor/plugins/infrasmith`, `~/.cursor/skills/`, `~/.cursor/agents/`, `~/.cursor/rules/infrasmith.mdc`, and `~/.cursor/hooks.json` via `node scripts/install-all.js --harness cursor` |
 
 ---
 
-## Build Roadmap (Maestro Auto Run Playbook)
+## Architecture & Verification
 
-All 5 phases of the Maestro Auto Run build playbook in [`.maestro/playbooks/2026-11-23-InfraSmith-Build/`](.maestro/playbooks/2026-11-23-InfraSmith-Build/) are implemented and verified with `npm test` (zero external dependencies):
+All 5 architectural layers are implemented with zero external runtime dependencies and verified with `npm test` (see [`SPEC.md`](SPEC.md), [`CREW_PROTOCOL.md`](CREW_PROTOCOL.md), and [`INSTALL.md`](INSTALL.md)):
 
-1. [`INFRASMITH-BUILD-01.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-01.md) — Package metadata, exact 8-harness manifests, `SPEC.md`, `LICENSE`, `.infrasmith.json` seed (with `domaincraftCeilings`) & `.crew/universe-links.json`
-2. [`INFRASMITH-BUILD-02.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-02.md) — Core, branch & `/infrasmith-memory` skills (`skills/`) + native subagents (`agents/`)
-3. [`INFRASMITH-BUILD-03.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-03.md) — Core runtime, exact 13-persona ensemble helper, regulated GovCloud/enclave & `DomainCraft` FinOps gate, single-owner store & unified `$CREW_CONFIG_DIR` 3-Tier Memory engine
-4. [`INFRASMITH-BUILD-04.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-04.md) — `PreToolUse` guard (protecting `.ai-audit/`, `.crew.json`, `evals/golden/`, sibling stores, enclaves & memory write authority), `SessionStart`/`SubagentStart`/`UserPromptSubmit` hooks, Pi & OpenCode (`setup` + `server`) adapters
-5. [`INFRASMITH-BUILD-05.md`](.maestro/playbooks/2026-11-23-InfraSmith-Build/INFRASMITH-BUILD-05.md) — Hermetic 8-harness auto-installer, vendored Dark/Light NOC visual `assets/` for Zack & Zoe, Crew Spark (`✦`) starter recipes & complete `node:test` verification suite
+1. **Manifests & Metadata** — `package.json`, `crew-persona.json`, 9-harness plugin/extension manifests (`.claude-plugin/`, `.codex-plugin/`, `.cursor-plugin/`, `.grok-plugin/`, `.github/plugin/`, `plugin.json`, `gemini-extension.json`), `SPEC.md`, `LICENSE`, and `.crew/universe-links.json`.
+2. **Skills, Rules & Subagents** — Core, branch, and `/infrasmith-memory` skills (`skills/`), Cursor MDC rules (`rules/infrasmith.mdc`), and native subagents (`agents/infrasmith.md`, `agents/infrasmith-auditor.md`).
+3. **Runtime, Enclave & 3-Tier Memory** — 13-persona ensemble coordinator (`hooks/ensemble.js`), regulated GovCloud/BAA/PCI enclave & `DomainCraft` FinOps gate (`hooks/enclave.js`, `hooks/deploy.js`), and unified `$CREW_CONFIG_DIR` 3-Tier Memory engine (`hooks/memory.js`).
+4. **Hooks & Harness Adapters** — `PreToolUse` guard (`hooks/guard.js`, protecting `.ai-audit/`, `.crew.json`, `evals/golden/`, sibling stores, enclaves, and memory write authority), `SessionStart`/`SubagentStart`/`UserPromptSubmit` hooks with standby-default activation, plus Pi (`pi-extension/`) and OpenCode (`.opencode/plugins/infrasmith.mjs`) adapters.
+5. **Installer, Assets & Verification** — Hermetic 9-harness auto-installer (`scripts/install-all.js`, `scripts/antigravity-mode.js`, `scripts/cursor-sync.js`), Dark/Light NOC visual `assets/` for Zack & Zoe, Crew Spark (`✦`) starter recipes (`.crew/sparks.example.yaml`), and full `node:test` verification suite (`npm test`).

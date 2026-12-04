@@ -6,7 +6,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createHash } = require('crypto');
+const { createHash, randomBytes } = require('crypto');
 const {
   CREW_PIPELINE_ORDER,
   CREW_STORE_FILES,
@@ -31,8 +31,75 @@ const PERSONAS = ['zack', 'zoe'];
 const DEFAULT_PERSONA = 'zack';
 
 const MAX_INPUT = 4 * 1024 * 1024;
+const DEFAULT_MAX_FILE_BYTES = 1024 * 1024;
 
 let atomicFileNonce = 0;
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readFileSafeSync(filePath, maxBytes = DEFAULT_MAX_FILE_BYTES) {
+  const limit = Number.isFinite(maxBytes) && maxBytes >= 0 ? maxBytes : DEFAULT_MAX_FILE_BYTES;
+  if (!fs.constants.O_NOFOLLOW) {
+    const lst = fs.lstatSync(filePath);
+    if (lst.isSymbolicLink()) {
+      const err = new Error(`Refusing to read symlink: ${filePath}`);
+      err.code = 'ELOOP';
+      throw err;
+    }
+  }
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(filePath, flags);
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) {
+      const err = new Error(`Refusing to read non-regular file: ${filePath}`);
+      err.code = 'EINVAL';
+      throw err;
+    }
+    if (st.size > limit) {
+      const err = new Error(`File exceeds maxBytes (${st.size} > ${limit}): ${filePath}`);
+      err.code = 'EFBIG';
+      throw err;
+    }
+    if (st.size === 0) return '';
+    const buf = Buffer.alloc(st.size);
+    let offset = 0;
+    while (offset < st.size) {
+      const n = fs.readSync(fd, buf, offset, st.size - offset, offset);
+      if (n === 0) break;
+      offset += n;
+    }
+    return buf.subarray(0, offset).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function readJsonFile(filePath, maxBytes = DEFAULT_MAX_FILE_BYTES) {
+  try {
+    const parsed = JSON.parse(readFileSafeSync(filePath, maxBytes));
+    return isPlainObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function assertNotSymlinkTarget(filePath) {
+  let lst;
+  try {
+    lst = fs.lstatSync(filePath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return;
+    throw err;
+  }
+  if (lst.isSymbolicLink()) {
+    const err = new Error(`Refusing to overwrite symlink target: ${filePath}`);
+    err.code = 'ELOOP';
+    throw err;
+  }
+}
 
 function normalizeLevel(value) {
   const v = String(value || '').trim().toLowerCase();
@@ -95,12 +162,7 @@ function claudeDir(env = process.env) {
 }
 
 function readAgentConfig(env = process.env) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(agentConfigPath(env), 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
+  return readJsonFile(agentConfigPath(env)) || {};
 }
 
 function defaultLevel(env = process.env) {
@@ -121,10 +183,40 @@ function defaultPersona(env = process.env) {
 
 function atomicWriteFile(filePath, content, mode = 0o600) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  const suffix = `${process.pid}.${Date.now()}-${++atomicFileNonce}-${Math.random().toString(36).slice(2, 8)}`;
+  assertNotSymlinkTarget(filePath);
+  const fileMode = typeof mode === 'number' ? mode : 0o644;
+  const suffix = `${process.pid}.${Date.now()}-${++atomicFileNonce}-${randomBytes(6).toString('hex')}`;
   const tmp = `${filePath}.${suffix}.tmp`;
-  fs.writeFileSync(tmp, content, { mode });
-  fs.renameSync(tmp, filePath);
+  const buf = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8');
+  const flags =
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0);
+  let fd = null;
+  try {
+    fd = fs.openSync(tmp, flags, fileMode);
+    let offset = 0;
+    while (offset < buf.length) {
+      const written = fs.writeSync(fd, buf, offset, buf.length - offset);
+      if (written <= 0) {
+        throw new Error('Short write while writing temp file');
+      }
+      offset += written;
+    }
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    assertNotSymlinkTarget(filePath);
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+    throw err;
+  }
 }
 
 // One hashed file per session so parallel agents never clobber each other's active level.
@@ -146,7 +238,7 @@ function readLevel(sessionId, env = process.env) {
   const file = statePath(sessionId, env);
   if (file) {
     try {
-      const v = normalizeLevel(fs.readFileSync(file, 'utf8'));
+      const v = normalizeLevel(readFileSafeSync(file));
       if (v) return v;
     } catch {
       /* no per-session state yet */
@@ -179,18 +271,14 @@ function recordGuardBlock(sessionId, kind, cwd = process.cwd(), env = process.en
   try {
     const file = guardStatsPath(env);
     let data = { total: 0, byKind: {}, sessions: {}, projects: {} };
-    try {
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (parsed && typeof parsed === 'object') {
-        data = {
-          total: Number(parsed.total) || 0,
-          byKind: parsed.byKind && typeof parsed.byKind === 'object' ? parsed.byKind : {},
-          sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
-          projects: parsed.projects && typeof parsed.projects === 'object' ? parsed.projects : {},
-        };
-      }
-    } catch {
-      /* fresh stats */
+    const parsed = readJsonFile(file);
+    if (isPlainObject(parsed)) {
+      data = {
+        total: Number(parsed.total) || 0,
+        byKind: isPlainObject(parsed.byKind) ? parsed.byKind : {},
+        sessions: isPlainObject(parsed.sessions) ? parsed.sessions : {},
+        projects: isPlainObject(parsed.projects) ? parsed.projects : {},
+      };
     }
 
     const safeKind = String(kind || 'unknown').trim() || 'unknown';
@@ -201,10 +289,10 @@ function recordGuardBlock(sessionId, kind, cwd = process.cwd(), env = process.en
     data.byKind[safeKind] = (Number(data.byKind[safeKind]) || 0) + 1;
     data.sessions[sid] = (Number(data.sessions[sid]) || 0) + 1;
 
-    if (!data.projects[proj] || typeof data.projects[proj] !== 'object') {
+    if (!isPlainObject(data.projects[proj])) {
       data.projects[proj] = { blocks: 0, byKind: {} };
     }
-    if (!data.projects[proj].byKind || typeof data.projects[proj].byKind !== 'object') {
+    if (!isPlainObject(data.projects[proj].byKind)) {
       data.projects[proj].byKind = {};
     }
     data.projects[proj].blocks = (Number(data.projects[proj].blocks) || 0) + 1;
@@ -218,18 +306,14 @@ function recordGuardBlock(sessionId, kind, cwd = process.cwd(), env = process.en
 }
 
 function readGuardStats(env = process.env) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(guardStatsPath(env), 'utf8'));
-    if (parsed && typeof parsed === 'object') {
-      return {
-        total: Number(parsed.total) || 0,
-        byKind: parsed.byKind && typeof parsed.byKind === 'object' ? parsed.byKind : {},
-        sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
-        projects: parsed.projects && typeof parsed.projects === 'object' ? parsed.projects : {},
-      };
-    }
-  } catch {
-    /* fresh stats */
+  const parsed = readJsonFile(guardStatsPath(env));
+  if (isPlainObject(parsed)) {
+    return {
+      total: Number(parsed.total) || 0,
+      byKind: isPlainObject(parsed.byKind) ? parsed.byKind : {},
+      sessions: isPlainObject(parsed.sessions) ? parsed.sessions : {},
+      projects: isPlainObject(parsed.projects) ? parsed.projects : {},
+    };
   }
   return { total: 0, byKind: {}, sessions: {}, projects: {} };
 }
@@ -290,7 +374,8 @@ function readInput(timeoutMs = 1000) {
       process.stdin.removeListener('end', onEnd);
       process.stdin.removeListener('error', onError);
       try {
-        resolve(JSON.parse(raw.replace(/^\uFEFF/, '') || '{}'));
+        const parsed = JSON.parse(raw.replace(/^\uFEFF/, '') || '{}');
+        resolve(isPlainObject(parsed) ? parsed : {});
       } catch {
         resolve({});
       }
@@ -337,7 +422,7 @@ function rules(level = DEFAULT_LEVEL, persona = DEFAULT_PERSONA) {
 
   let body;
   try {
-    body = fs.readFileSync(SKILL, 'utf8').replace(/^---[\s\S]*?---\s*/, '');
+    body = readFileSafeSync(SKILL).replace(/^---[\s\S]*?---\s*/, '');
   } catch {
     body =
       'Every deployment should be reproducible from versioned IaC, observable with a verified 1-click rollback, hard-capped on cloud spend, and locked to compliant enclaves before a single packet shifts to production.';
@@ -356,6 +441,11 @@ module.exports = {
   PERSONAS,
   DEFAULT_PERSONA,
   MAX_INPUT,
+  DEFAULT_MAX_FILE_BYTES,
+  isPlainObject,
+  readFileSafeSync,
+  readJsonFile,
+  readAgentConfig,
   normalizeLevel,
   normalizePersona,
   personaDisplayName,

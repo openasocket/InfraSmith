@@ -107,7 +107,7 @@ test('antigravity-mode: normalizeAntigravityMode and resolveAntigravityMode defa
 test('antigravity-mode: syncAllHarnesses round-trips skills -> agents in temp HOME and skips GEMINI.md when Antigravity absent', () => {
   const sbAbsent = makeSandbox('infrasmith-agy-absent-');
   try {
-    const absentRes = installer.syncAntigravity(null, sbAbsent.homeDir, '0.1.5', {
+    const absentRes = installer.syncAntigravity(null, sbAbsent.homeDir, '0.1.6', {
       env: sbAbsent.env,
       rootDir: ROOT,
       dryRun: false,
@@ -160,6 +160,13 @@ test('antigravity-mode: syncAllHarnesses round-trips skills -> agents in temp HO
     assert.equal(fs.existsSync(path.join(agyPluginDir, 'agents.disabled', 'infrasmith-auditor.md')), true);
     assert.equal(fs.existsSync(path.join(agyPluginDir, 'skills', 'infrasmith', 'SKILL.md')), true);
 
+    // Dangling "agents" manifest entries must be removed in skills mode (repo manifests untouched)
+    const agyPluginJsonSkills = JSON.parse(fs.readFileSync(path.join(agyPluginDir, 'plugin.json'), 'utf8'));
+    const agyCursorJsonSkills = JSON.parse(fs.readFileSync(path.join(agyPluginDir, '.cursor-plugin', 'plugin.json'), 'utf8'));
+    assert.equal(Object.prototype.hasOwnProperty.call(agyPluginJsonSkills, 'agents'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(agyCursorJsonSkills, 'agents'), false);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'plugin.json'), 'utf8')).agents, './agents');
+
     // Non-Antigravity harnesses (e.g. Gemini CLI) keep their own agents/ untouched
     assert.equal(fs.existsSync(path.join(geminiExtRoot, 'infrasmith', 'agents', 'infrasmith.md')), true);
 
@@ -188,6 +195,12 @@ test('antigravity-mode: syncAllHarnesses round-trips skills -> agents in temp HO
     assert.equal(fs.existsSync(path.join(agyPluginDir, 'agents', 'infrasmith.md')), true);
     assert.equal(fs.existsSync(path.join(agyPluginDir, 'agents', 'infrasmith-auditor.md')), true);
     assert.equal(fs.existsSync(path.join(agyPluginDir, 'agents.disabled')), false);
+
+    // "agents": "./agents" restored in plugin.json & .cursor-plugin/plugin.json
+    const agyPluginJsonAgents = JSON.parse(fs.readFileSync(path.join(agyPluginDir, 'plugin.json'), 'utf8'));
+    const agyCursorJsonAgents = JSON.parse(fs.readFileSync(path.join(agyPluginDir, '.cursor-plugin', 'plugin.json'), 'utf8'));
+    assert.equal(agyPluginJsonAgents.agents, './agents');
+    assert.equal(agyCursorJsonAgents.agents, './agents');
 
     const mdAfterAgents = fs.readFileSync(geminiMdPath, 'utf8');
     assert.ok(mdAfterAgents.includes('# Personal Global Rules'));
@@ -238,6 +251,44 @@ test('antigravity-mode: fails closed on symlinks in pluginDir, agents, agents.di
     fs.mkdirSync(homeSymDir, { recursive: true });
     fs.symlinkSync(outsideDir, path.join(homeSymDir, '.gemini'));
     assert.throws(() => installer.syncAntigravityGlobalRule(homeSymDir, 'skills'), /symlink/i);
+
+    // 6. Nested symlink inside agents/ fails closed
+    const pluginNestedSym = path.join(sb.dir, 'plugin-nested-sym');
+    fs.mkdirSync(path.join(pluginNestedSym, 'agents'), { recursive: true });
+    fs.symlinkSync(outsideFile, path.join(pluginNestedSym, 'agents', 'evil.md'));
+    assert.throws(() => installer.applyAntigravityPluginMode(pluginNestedSym, 'skills'), /symlink/i);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('antigravity-mode: agents mode preserves fresh agents/ and deletes stale agents.disabled/ instead of overwriting', () => {
+  const sb = makeSandbox('infrasmith-agy-upgrade-');
+  try {
+    const pluginDir = path.join(sb.dir, 'plugin');
+    fs.mkdirSync(path.join(pluginDir, 'agents'), { recursive: true });
+    fs.mkdirSync(path.join(pluginDir, 'agents.disabled'), { recursive: true });
+    fs.mkdirSync(path.join(pluginDir, '.cursor-plugin'), { recursive: true });
+
+    fs.writeFileSync(path.join(pluginDir, 'agents', 'infrasmith.md'), '# Fresh v2 agent\n', 'utf8');
+    fs.writeFileSync(path.join(pluginDir, 'agents.disabled', 'infrasmith.md'), '# Stale v1 agent\n', 'utf8');
+    fs.writeFileSync(path.join(pluginDir, 'plugin.json'), JSON.stringify({ name: 'infrasmith' }) + '\n', 'utf8');
+    fs.writeFileSync(
+      path.join(pluginDir, '.cursor-plugin', 'plugin.json'),
+      JSON.stringify({ name: 'infrasmith' }) + '\n',
+      'utf8'
+    );
+
+    const res = agyMode.applyAntigravityPluginMode(pluginDir, 'agents');
+    assert.equal(res.mode, 'agents');
+    assert.equal(res.changed, true);
+    assert.equal(fs.existsSync(path.join(pluginDir, 'agents.disabled')), false);
+    assert.equal(fs.readFileSync(path.join(pluginDir, 'agents', 'infrasmith.md'), 'utf8'), '# Fresh v2 agent\n');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8')).agents, './agents');
+    assert.equal(
+      JSON.parse(fs.readFileSync(path.join(pluginDir, '.cursor-plugin', 'plugin.json'), 'utf8')).agents,
+      './agents'
+    );
   } finally {
     sb.cleanup();
   }

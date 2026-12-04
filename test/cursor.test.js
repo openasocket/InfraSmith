@@ -7,11 +7,11 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const { runCursorEvent, mapCursorToolName } = require('../hooks/cursor-adapter');
-const { syncCursorHarness, mergeCursorHooksJson } = require('../scripts/cursor-sync');
+const { syncCursorHarness, mergeCursorHooksJson, findCursorBinary, assertSafeCursorAdapterPath } = require('../scripts/cursor-sync');
 const { detectCrewEnsemble } = require('../hooks/ensemble');
 
 function makeTmpDir(prefix = 'cursor-test-') {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix));
 }
 
 test('Cursor plugin manifests, .mdc rule, and cursor-hooks.json match package.json and keep hooks/hooks.json absent', () => {
@@ -137,14 +137,16 @@ test('Cursor sync installs plugin/skills/agents/rules, preserves sibling hooks i
   delete env.CODEX_HOME;
   delete env.CREW_SOLO_PERSONA;
 
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+
   // Dry run leaves disk untouched
-  const dry = syncCursorHarness({ rootDir: ROOT, pluginId: 'infrasmith', version: '0.1.1', env, home: tmpHome, dryRun: true });
+  const dry = syncCursorHarness({ rootDir: ROOT, pluginId: 'infrasmith', version: pkg.version, env, home: tmpHome, dryRun: true });
   assert.strictEqual(dry.detected, true);
   assert.strictEqual(dry.status, 'would-sync');
   assert.strictEqual(fs.existsSync(path.join(cursorDir, 'plugins', 'infrasmith')), false);
 
   // Live sync writes plugin, rule, skills, agents, and merges hooks.json without clobbering user hooks
-  const live = syncCursorHarness({ rootDir: ROOT, pluginId: 'infrasmith', version: '0.1.1', env, home: tmpHome, dryRun: false });
+  const live = syncCursorHarness({ rootDir: ROOT, pluginId: 'infrasmith', version: pkg.version, env, home: tmpHome, dryRun: false });
   assert.strictEqual(live.detected, true);
   assert.strictEqual(live.status, 'synced');
   assert.strictEqual(fs.existsSync(path.join(cursorDir, 'plugins', 'infrasmith', '.cursor-plugin', 'plugin.json')), true);
@@ -170,4 +172,76 @@ test('Cursor sync installs plugin/skills/agents/rules, preserves sibling hooks i
 
   fs.rmSync(tmpHome, { recursive: true, force: true });
   fs.rmSync(tmpCwd, { recursive: true, force: true });
+});
+
+test('Cursor sync hardening: rejects shell metachars, fails closed on corrupt hooks.json, blocks nested symlinks, and enforces X_OK', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const tmpRoot = makeTmpDir('cursor-harden-');
+  try {
+    // 1. Shell metacharacter rejection in mergeCursorHooksJson
+    for (const badDir of [
+      path.join(tmpRoot, 'bad"quote'),
+      path.join(tmpRoot, 'bad$var'),
+      path.join(tmpRoot, 'bad`cmd`'),
+      path.join(tmpRoot, 'bad%env%'),
+      path.join(tmpRoot, 'bad\nline'),
+      path.join(tmpRoot, 'bad\rline'),
+      path.join(tmpRoot, 'bad\0null'),
+    ]) {
+      assert.throws(
+        () => mergeCursorHooksJson({}, 'infrasmith', badDir),
+        /unsafe Cursor adapter path/i,
+        `expected unsafe path to throw: ${JSON.stringify(badDir)}`
+      );
+    }
+    assert.throws(() => assertSafeCursorAdapterPath('C:\\bad\\trailing\\'), /unsafe Cursor adapter path/i);
+
+    // 2. Corrupt hooks.json fails closed without wiping file
+    const corruptHome = path.join(tmpRoot, 'corrupt-home');
+    const corruptCursor = path.join(corruptHome, '.cursor');
+    fs.mkdirSync(corruptCursor, { recursive: true });
+    const corruptBody = '{not valid json';
+    const corruptHooksFile = path.join(corruptCursor, 'hooks.json');
+    fs.writeFileSync(corruptHooksFile, corruptBody, 'utf8');
+    assert.throws(
+      () => syncCursorHarness({ rootDir: ROOT, pluginId: 'infrasmith', version: pkg.version, env: { HOME: corruptHome, PATH: '' }, home: corruptHome }),
+      /Invalid JSON/i
+    );
+    assert.strictEqual(fs.readFileSync(corruptHooksFile, 'utf8'), corruptBody, 'corrupt hooks.json must not be wiped');
+
+    // Non-object JSON array in hooks.json also fails closed
+    fs.writeFileSync(corruptHooksFile, '[]\n', 'utf8');
+    assert.throws(
+      () => syncCursorHarness({ rootDir: ROOT, pluginId: 'infrasmith', version: pkg.version, env: { HOME: corruptHome, PATH: '' }, home: corruptHome }),
+      /plain object/i
+    );
+    assert.strictEqual(fs.readFileSync(corruptHooksFile, 'utf8'), '[]\n');
+
+    // 3. Nested symlink escape inside plugin dest fails closed
+    const symHome = path.join(tmpRoot, 'sym-home');
+    const symPluginSkills = path.join(symHome, '.cursor', 'plugins', 'infrasmith', 'skills');
+    fs.mkdirSync(symPluginSkills, { recursive: true });
+    const outsideTarget = path.join(tmpRoot, 'outside.txt');
+    fs.writeFileSync(outsideTarget, 'outside-secret', 'utf8');
+    fs.symlinkSync(outsideTarget, path.join(symPluginSkills, 'trap'));
+    assert.throws(
+      () => syncCursorHarness({ rootDir: ROOT, pluginId: 'infrasmith', version: pkg.version, env: { HOME: symHome, PATH: '' }, home: symHome }),
+      /symlink/i
+    );
+    assert.strictEqual(fs.readFileSync(outsideTarget, 'utf8'), 'outside-secret');
+
+    // 4. findCursorBinary enforces POSIX X_OK
+    if (process.platform !== 'win32') {
+      const binDir = path.join(tmpRoot, 'bin');
+      fs.mkdirSync(binDir, { recursive: true });
+      const nonExec = path.join(binDir, 'cursor');
+      fs.writeFileSync(nonExec, '#!/bin/sh\nexit 0\n', { mode: 0o644 });
+      fs.chmodSync(nonExec, 0o644);
+      assert.strictEqual(findCursorBinary({ HOME: tmpRoot, PATH: binDir }), null);
+      fs.chmodSync(nonExec, 0o755);
+      assert.strictEqual(findCursorBinary({ HOME: tmpRoot, PATH: binDir }), nonExec);
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
