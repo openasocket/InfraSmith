@@ -278,6 +278,7 @@ test('portable: zero harness-internal tokens, zero local home/workspace paths, a
     .filter(Boolean);
 
   const homeDir = os.homedir();
+  const repoDirName = path.basename(ROOT);
   const parentWorkspaceDir = path.basename(path.dirname(ROOT));
   const unixHomeRe = new RegExp('\\/(?:Users|home)\\/[A-Za-z0-9_.-]+\\/');
   const winHomeRe = new RegExp('[A-Za-z]:\\\\Users\\\\[A-Za-z0-9_.-]+\\\\');
@@ -289,7 +290,12 @@ test('portable: zero harness-internal tokens, zero local home/workspace paths, a
     const content = fs.readFileSync(abs, 'utf8');
 
     assert.equal(content.includes(homeDir), false, `Tracked file contains local OS home path: ${rel}`);
-    if (parentWorkspaceDir && parentWorkspaceDir.length >= 4 && parentWorkspaceDir !== 'work') {
+    if (
+      parentWorkspaceDir &&
+      parentWorkspaceDir.length >= 4 &&
+      parentWorkspaceDir !== 'work' &&
+      parentWorkspaceDir.toLowerCase() !== repoDirName.toLowerCase()
+    ) {
       assert.equal(
         content.includes(parentWorkspaceDir),
         false,
