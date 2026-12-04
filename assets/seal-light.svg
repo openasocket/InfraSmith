@@ -15,6 +15,6 @@
     <path d="M12 1 C13.5 8.5 15.5 10.5 21.5 12 C15.5 13.5 13.5 15.5 12 23 C10.5 15.5 8.5 13.5 2.5 12 C8.5 10.5 10.5 8.5 12 1 Z" fill="#B45309"/>
   </g>
   <text x="120" y="96" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="16" font-weight="700" letter-spacing="1.2" fill="#06090D">INFRASMITH</text>
-  <text x="120" y="156" text-anchor="middle" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="9.5" font-weight="700" letter-spacing="0.9" fill="#0369A1">SHIP &amp; RUN · CREW✦</text>
-  <text x="120" y="172" text-anchor="middle" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="8.5" letter-spacing="0.8" fill="#334155">IAC · ROLLBACK · FINOPS</text>
+  <text x="120" y="156" text-anchor="middle" font-family="'SFMono-Regular', Menlo, 'DejaVu Sans Mono', 'Liberation Mono', Consolas, 'Courier New', monospace" font-size="9.5" font-weight="700" letter-spacing="0.9" fill="#0369A1">SHIP &amp; RUN · CREW✦</text>
+  <text x="120" y="172" text-anchor="middle" font-family="'SFMono-Regular', Menlo, 'DejaVu Sans Mono', 'Liberation Mono', Consolas, 'Courier New', monospace" font-size="8.5" letter-spacing="0.8" fill="#334155">IAC · ROLLBACK · FINOPS</text>
 </svg>

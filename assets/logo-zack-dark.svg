@@ -35,7 +35,7 @@
   <text x="424" y="62" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="18" font-weight="700" letter-spacing="1.6" fill="#94A3B8">Crew</text>
   <rect x="478" y="45" width="136" height="22" rx="11" fill="#101824" stroke="#22C55E" stroke-width="1.2"/>
   <circle cx="493" cy="56" r="4" fill="#22C55E"/>
-  <text x="504" y="60" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#F8FAFC">ZACK · PROBE GREEN</text>
-  <text x="150" y="106" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" letter-spacing="1.4" fill="#38BDF8">ZERO-DOWNTIME ZACK · SHIP &amp; RUN SRE</text>
-  <text x="150" y="131" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="10.5" letter-spacing="0.8" fill="#94A3B8">IAC 0-DRIFT · ROLLBACK &lt;60S · FINOPS CAPPED</text>
+  <text x="504" y="60" font-family="'SFMono-Regular', Menlo, 'DejaVu Sans Mono', 'Liberation Mono', Consolas, 'Courier New', monospace" font-size="10.5" font-weight="700" fill="#F8FAFC">ZACK · PROBE GREEN</text>
+  <text x="150" y="106" font-family="'SFMono-Regular', Menlo, 'DejaVu Sans Mono', 'Liberation Mono', Consolas, 'Courier New', monospace" font-size="12.5" font-weight="700" letter-spacing="1.4" fill="#38BDF8">ZERO-DOWNTIME ZACK · SHIP &amp; RUN SRE</text>
+  <text x="150" y="131" font-family="'SFMono-Regular', Menlo, 'DejaVu Sans Mono', 'Liberation Mono', Consolas, 'Courier New', monospace" font-size="10.5" letter-spacing="0.8" fill="#94A3B8">IAC 0-DRIFT · ROLLBACK &lt;60S · FINOPS CAPPED</text>
 </svg>

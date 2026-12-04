@@ -6,7 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { createHash } = require('crypto');
+const { createHash, randomBytes } = require('crypto');
 const { execFileSync } = require('child_process');
 const {
   DEFAULT_PERSONA,
@@ -518,11 +518,65 @@ const SIBLING_CREW_STORE_FILES = Object.freeze(
 
 let atomicWriteNonce = 0;
 
+function assertNotSymlinkTarget(targetFile) {
+  let lst;
+  try {
+    lst = fs.lstatSync(targetFile);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return;
+    throw err;
+  }
+  if (lst.isSymbolicLink()) {
+    const err = new Error(`Refusing to overwrite symlink target: ${targetFile}`);
+    err.code = 'ELOOP';
+    throw err;
+  }
+}
+
 function writeAtomicSync(targetFile, content, options) {
   fs.mkdirSync(path.dirname(targetFile), { recursive: true });
-  const tmpFile = `${targetFile}.${process.pid}.${Date.now()}-${++atomicWriteNonce}-${Math.random().toString(36).slice(2, 6)}.tmp`;
-  fs.writeFileSync(tmpFile, content, options);
-  fs.renameSync(tmpFile, targetFile);
+  assertNotSymlinkTarget(targetFile);
+  const mode =
+    options && typeof options === 'object' && typeof options.mode === 'number'
+      ? options.mode
+      : 0o644;
+  const encoding =
+    typeof options === 'string'
+      ? options
+      : options && typeof options === 'object' && typeof options.encoding === 'string'
+        ? options.encoding
+        : 'utf8';
+  const tmpFile = `${targetFile}.${process.pid}.${Date.now()}-${++atomicWriteNonce}-${randomBytes(6).toString('hex')}.tmp`;
+  const buf = Buffer.isBuffer(content) ? content : Buffer.from(String(content), encoding);
+  const flags =
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0);
+  let fd = null;
+  try {
+    fd = fs.openSync(tmpFile, flags, mode);
+    let offset = 0;
+    while (offset < buf.length) {
+      const written = fs.writeSync(fd, buf, offset, buf.length - offset);
+      if (written <= 0) {
+        throw new Error('Short write while writing temp file');
+      }
+      offset += written;
+    }
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    assertNotSymlinkTarget(targetFile);
+    fs.renameSync(tmpFile, targetFile);
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+    try {
+      fs.unlinkSync(tmpFile);
+    } catch {}
+    throw err;
+  }
 }
 
 function sanitizeText(str, maxLen = 160) {
@@ -1061,7 +1115,7 @@ function appendRainmakerInboxFinding(root = process.cwd(), finding = {}) {
 
   const personaKey = normalizePersona(finding.persona) || DEFAULT_PERSONA;
   const record = {
-    id: sanitizeText(String(finding.id || `is-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`), 32),
+    id: sanitizeText(String(finding.id || `is-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`), 32),
     timestampIso: new Date().toISOString(),
     from: 'infrasmith',
     persona: personaDisplayName(personaKey),
