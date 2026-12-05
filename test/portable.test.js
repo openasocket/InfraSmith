@@ -57,11 +57,29 @@ test('portable: exact 8-harness manifest parity and hook-split invariant', () =>
   assert.equal(Object.prototype.hasOwnProperty.call(copilotPlugin, 'hooks'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(geminiExt, 'hooks'), false);
 
-  // Harness-specific exact field contracts
+  // Harness-specific exact field contracts & full version lockstep across all manifests
+  const crewPersona = readJson('crew-persona.json');
+  const cursorPlugin = readJson('.cursor-plugin/plugin.json');
+  const cursorMarketplace = readJson('.cursor-plugin/marketplace.json');
+  const readmeRaw = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  const installer = require('../scripts/install-all');
+
   assert.equal(geminiExt.contextFileName, 'AGENTS.md');
   assert.equal(copilotPlugin.skills, 'skills/');
   assert.equal(grokMarketplace.plugins[0].source, './');
   assert.equal(rootPlugin.version, pkg.version);
+  assert.equal(crewPersona.version, pkg.version);
+  assert.equal(geminiExt.version, pkg.version);
+  assert.equal(claudePlugin.version, pkg.version);
+  assert.equal(codexPlugin.version, pkg.version);
+  assert.equal(cursorPlugin.version, pkg.version);
+  assert.equal(cursorMarketplace.metadata.version, pkg.version);
+  assert.equal(copilotPlugin.version, pkg.version);
+  assert.equal(installer.assertSafeVersion(''), pkg.version, 'install-all fallback version must match package.json');
+  assert.ok(
+    readmeRaw.includes(`version-v${pkg.version}%20`),
+    `README.md version badge must match package.json (${pkg.version})`
+  );
   assert.equal(rootPlugin.skills, './skills');
   assert.equal(rootPlugin.agents, './agents');
   assert.equal(codexPlugin.skills, './skills/');

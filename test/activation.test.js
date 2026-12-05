@@ -124,5 +124,13 @@ test('all skills/*/SKILL.md declare disable-model-invocation: true so standalone
     const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     assert.ok(fm, `${ent.name}/SKILL.md missing frontmatter`);
     assert.match(fm[1], /^disable-model-invocation:\s*true$/m, `${ent.name}/SKILL.md must set disable-model-invocation: true`);
+    const nameMatch = fm[1].match(/^name:\s*([a-z0-9-]+)\s*$/m);
+    assert.ok(nameMatch && nameMatch[1] === ent.name, `${ent.name}/SKILL.md frontmatter name must match directory name`);
+    const descMatch = fm[1].match(/^description:\s*(.+)$/m);
+    assert.ok(descMatch && descMatch[1].trim().length > 10 && descMatch[1].trim().length <= 200, `${ent.name}/SKILL.md must have concise single-line description`);
+    const openaiYaml = path.join(skillsDir, ent.name, 'agents', 'openai.yaml');
+    assert.ok(fs.existsSync(openaiYaml), `${ent.name}/agents/openai.yaml must exist`);
+    const oyRaw = fs.readFileSync(openaiYaml, 'utf8');
+    assert.match(oyRaw, /allow_implicit_invocation:\s*false/, `${ent.name}/agents/openai.yaml must set allow_implicit_invocation: false`);
   }
 });

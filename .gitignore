@@ -10,9 +10,12 @@ dist/
 /rustygraphify-out/
 .worktrees/
 worktrees/
-rustygraphify-out/
 .maestro/
+.crew/flashmob/
 .ai-audit/
 .agents/hooks.json
 .agents/mcp_config.json
+.claude/settings.local.json
+.codex/hooks.json
+.grok/hooks/vibes.json
 *.vibes-backup.json

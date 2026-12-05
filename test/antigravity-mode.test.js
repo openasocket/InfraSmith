@@ -107,7 +107,7 @@ test('antigravity-mode: normalizeAntigravityMode and resolveAntigravityMode defa
 test('antigravity-mode: syncAllHarnesses round-trips skills -> agents in temp HOME and skips GEMINI.md when Antigravity absent', () => {
   const sbAbsent = makeSandbox('infrasmith-agy-absent-');
   try {
-    const absentRes = installer.syncAntigravity(null, sbAbsent.homeDir, '0.1.8', {
+    const absentRes = installer.syncAntigravity(null, sbAbsent.homeDir, '0.1.9', {
       env: sbAbsent.env,
       rootDir: ROOT,
       dryRun: false,

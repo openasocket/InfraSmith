@@ -200,7 +200,7 @@ When installed standalone (outside an explicit Crew Studio orchestrator), InfraS
 ## Verifying Your Installation
 
 ```bash
-# Run the full zero-dependency test suite (83 tests across 11 suites):
+# Run the full zero-dependency test suite (84 tests across 11 suites):
 npm test
 
 # Preview a completely isolated dry-run in JSON:

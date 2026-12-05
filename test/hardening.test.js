@@ -186,7 +186,7 @@ test('hardening (Class 1): SYNC_ITEMS includes lib, excludes .github/workflows a
     fs.mkdirSync(ocPluginsDir, { recursive: true });
     fs.symlinkSync(outside, path.join(ocPluginsDir, 'infrasmith.mjs'));
     assert.throws(
-      () => installer.syncOpenCode({}, sb.homeDir, '0.1.8', { env: sb.env, rootDir: ROOT, dryRun: false, skipCli: true }),
+      () => installer.syncOpenCode({}, sb.homeDir, '0.1.9', { env: sb.env, rootDir: ROOT, dryRun: false, skipCli: true }),
       /symlink/i
     );
     assert.equal(fs.readFileSync(outside, 'utf8'), 'outside');
@@ -632,6 +632,8 @@ test('hardening (Class 7): maybePullLatestRepo enforces main-branch, origin-remo
   try {
     const gitEnv = {
       ...process.env,
+      GIT_CONFIG_GLOBAL: os.devNull,
+      GIT_CONFIG_NOSYSTEM: '1',
       GIT_AUTHOR_NAME: 'Test',
       GIT_AUTHOR_EMAIL: 'test@example.com',
       GIT_COMMITTER_NAME: 'Test',
@@ -642,13 +644,18 @@ test('hardening (Class 7): maybePullLatestRepo enforces main-branch, origin-remo
     fs.mkdirSync(repoDir, { recursive: true });
 
     const git = (args, cwd = repoDir) =>
-      execFileSync('git', args, { cwd, env: gitEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], {
+        cwd,
+        env: gitEnv,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
 
     // Initialize repo on branch `feature`
     git(['init', '-b', 'feature']);
     fs.writeFileSync(path.join(repoDir, 'file.txt'), 'v1\n', 'utf8');
     git(['add', 'file.txt']);
-    git(['commit', '-m', 'init']);
+    git(['commit', '--no-gpg-sign', '-m', 'init']);
 
     // Guard 0: default OFF skips pull
     assert.deepEqual(
@@ -695,6 +702,41 @@ test('hardening (Class 7): maybePullLatestRepo enforces main-branch, origin-remo
     assert.equal(pullRes.attempted, true);
     assert.equal(typeof pullRes.ok, 'boolean');
     assert.ok(pullRes.action === 'pulled-latest' || pullRes.action === 'pull-skipped-offline');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('hardening (Class 7): ephemeral git commits with commit.gpgsign=false succeed even under global commit.gpgsign=true', () => {
+  const sb = makeSandbox('infrasmith-gpgsign-');
+  try {
+    const hostileGlobalCfg = path.join(sb.dir, 'hostile.gitconfig');
+    fs.writeFileSync(
+      hostileGlobalCfg,
+      '[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /nonexistent/op-ssh-sign-should-not-run\n',
+      'utf8'
+    );
+    const repoDir = path.join(sb.dir, 'repo');
+    fs.mkdirSync(repoDir, { recursive: true });
+    const envWithHostileGlobal = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: hostileGlobalCfg,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    };
+    const runGit = (args) =>
+      execFileSync('git', args, { cwd: repoDir, env: envWithHostileGlobal, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+    runGit(['init', '-b', 'main']);
+    fs.writeFileSync(path.join(repoDir, 'probe.txt'), 'ok\n', 'utf8');
+    runGit(['add', 'probe.txt']);
+    // Must succeed without invoking the hostile signing program
+    runGit(['-c', 'commit.gpgsign=false', 'commit', '--no-gpg-sign', '-m', 'unsigned test commit']);
+    const headMsg = runGit(['log', '-1', '--pretty=%s']).trim();
+    assert.equal(headMsg, 'unsigned test commit');
   } finally {
     sb.cleanup();
   }
