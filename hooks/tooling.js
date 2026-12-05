@@ -392,6 +392,7 @@ module.exports = {
   VALID_TOOLING_MODES,
   MAX_CONFIG_JSON_BYTES,
   MAX_PROMPT_DOC_BYTES,
+  resolveCrewConfigDir,
   infrasmithConfigPath,
   crewRegistryPath,
   normalizeToolingMode,
