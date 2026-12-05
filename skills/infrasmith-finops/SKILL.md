@@ -34,7 +34,7 @@ Never burn paid frontier harness tokens on mechanical checks that deterministic 
 Read `.infrasmith.json` (`finopsCapUsd`, `domaincraftCeilings`, `pipelines`) and `.rainmaker.json` (`budgetCapUsd`):
 
 - **Hard Monthly Budget Cap:** Every service and environment must stay within `finopsCapUsd` (and per-pipeline `finopsCapMonthlyUsd`) with billing/anomaly alarms before spend hits 80% and 100%.
-- **Bounded Compute & Concurrency:** Every Kubernetes `HorizontalPodAutoscaler` must declare a bounded `maxReplicas`, every cloud autoscaling group must declare `max_size`, every serverless function must set reserved/maximum concurrency, and managed databases must cap max tier/ACUs.
+- **Bounded Compute & Concurrency:** Every Kubernetes `HorizontalPodAutoscaler` must declare a bounded `maxReplicas`, every cloud autoscaling group must declare `max_size` (missing caps or values `> 100` without `finops-cap-approved` / `infrasmith.dev/finops-cap` are policy-required and runtime-enforced by `hooks/guard.js` at `paranoid` level), every serverless function must set reserved/maximum concurrency, and managed databases must cap max tier/ACUs.
 - **Storage & Log Retention TTLs:** Every log group, metric sink, artifact bucket, and trace store must declare an explicit retention TTL (default 14–30 days unless a regulated Team floor mandates longer immutable retention).
 
 ## 4. `DomainCraft` Compute, GPU, Disk & Stdout Ceilings (`INV-DC-05` & Zero-Noise CLI Law)
@@ -45,7 +45,7 @@ Enforce `.infrasmith.json` `domaincraftCeilings` across `domaincraft.manifest.js
 - `maxDiskGb` (default `25`) — hard storage cap for datasets, caches, and checkpoints.
 - `maxConcurrentTrainJobs` (default `1`) — prevents parallel GPU stampedes.
 - `maxToolStdoutTokens <= 1024` (**Zero-Noise CLI Law**) — cap verbose CLI/tool output before it enters model context.
-- **GPU Cluster & Zero-Token Pre-Filter Gate:** Flag uncapped GPU pools (`p4d`, `p5`, `a100`, `h100`) lacking explicit budget and replica limits, and place a zero-token deterministic CLI or `$0` local LLM (`Ollama`/`LM Studio`/ONNX) pre-filter gate in front of frontier LLM invocations so clean checks cost `$0.00`.
+- **GPU Cluster & Zero-Token Pre-Filter Gate:** Flag uncapped GPU pools (`p4d`, `p4de`, `p5`, `p5e`, `a100`, `h100`, `h200`, Azure `Standard_ND96*`) lacking explicit budget and replica limits, and place a zero-token deterministic CLI or `$0` local LLM (`Ollama`/`LM Studio`/ONNX) pre-filter gate in front of frontier LLM invocations so clean checks cost `$0.00`.
 
 ## 5. Crew Spark (`✦`) Automation Wiring (`.crew/sparks.yaml`, `crew spark`)
 

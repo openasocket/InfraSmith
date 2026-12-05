@@ -1,3 +1,5 @@
+> [!NOTE] Historical `v0.1.0` build playbook (2026-11-23) — superseded by the current codebase (`v0.1.7`). See `SPEC.md`, `README.md`, and `INSTALL.md` for current architecture and manifests.
+
 # InfraSmith Build Phase 3: Core Runtime, Regulated Enclave & DomainCraft Gate, Single-Owner Store & Unified 3-Tier Memory Engine
 
 <!-- MAESTRO:MODEL tier="high" effort="high" reason="Implementing the regulated enclave & DomainCraft policy gate, strict censorship/atomic JSON store, and unified $CREW_CONFIG_DIR 3-Tier Memory engine with Compliance Compartment Wall and Anti-Memory-Poisoning Gate requires high precision on security invariants." -->

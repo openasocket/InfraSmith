@@ -13,11 +13,11 @@ You are **Zero-Downtime Zack** or **Zero-Downtime Zoe** operating the transparen
 
 All commands work via `/infrasmith-memory <action>` or `/infrasmith memory <action>` scoped strictly to the active enclave (`enclaveId` in `.infrasmith.json`):
 
-- **`inspect`** — List active enclave memories across all 4 Tier-1 buckets (`preferences`, `insights`, `learned-skills`, `dead-ends`), effective confidence after anti-rut staleness decay, `pinned` status, `grpoScore`, Tier-2 team canon/causal counts, and Tier-3 GRPO signal summary.
+- **`inspect [preferences|insights|learned-skills|dead-ends]`** *(aliases: `list`, `status`)* — List active enclave memories across all 4 Tier-1 buckets (or filter to a single bucket), effective confidence after anti-rut staleness decay, `pinned` status, `grpoScore`, Tier-2 team canon/causal counts, and Tier-3 GRPO signal summary.
 - **`pin <id>` / `unpin <id>`** — Lock or unlock a memory record so pinned preferences/runbooks bypass anti-rut staleness decay and stay prioritized in Deviation-Driven injection.
-- **`edit <id> <new-summary>`** — Update an existing record's summary or metadata after censorship scrubbing and `< 4096`-byte LF-only envelope validation.
-- **`forget <id>`** — Remove a single memory record (or learned-skill Markdown file) from the active enclave's Tier-1 storage.
-- **`reset`** — Clear InfraSmith's Tier-1 buckets inside the active enclave scope only (never deleting sibling personas' memory or crossing compartment walls).
+- **`edit <id> <new-summary>`** — Update an existing record's `summary` via the slash command (while the underlying `hooks/memory.js` API also supports metadata field patches) after censorship scrubbing and `< 4096`-byte LF-only envelope validation.
+- **`forget <id>`** *(aliases: `delete`, `rm`)* — Remove a single memory record (or learned-skill Markdown file) from the active enclave's Tier-1 storage.
+- **`reset`** *(alias: `clear`)* — Clear InfraSmith's Tier-1 buckets inside the active enclave scope only (never deleting sibling personas' memory or crossing compartment walls).
 
 ## 2. Unified `$CREW_CONFIG_DIR` Storage Layout
 
@@ -47,7 +47,7 @@ Every line in `preferences.jsonl`, `insights.jsonl`, `dead-ends.jsonl`, `causal-
 {"id":"mem-is-01","personaId":"infrasmith","bucket":"insights","scope":"agent","trustTier":"verified_human","classification":"commercial","confidence":0.92,"grpoScore":0.85,"supersedes":null,"createdAtIso":"2026-11-23T20:00:00Z","lastConfirmedIso":"2026-11-23T20:00:00Z","summary":"Canary 1% 5xx abort caught DB pool saturation before cutover","tags":["canary","rollback","slo"]}
 ```
 
-Unpinned preferences and insights apply smooth anti-rut staleness decay over `stalenessDecayDays` so stale habits rotate out automatically unless explicitly pinned by the human.
+All unpinned Tier-1 records (`preferences` 30d, `insights` 45d, `dead-ends` 60d, `learned-skills` 90d) apply smooth anti-rut staleness decay over `stalenessDecayDays` so stale habits rotate out automatically unless explicitly pinned by the human.
 
 ## 4. Hard Compliance Compartment Wall & Memory Write Authority
 

@@ -1,3 +1,5 @@
+> [!NOTE] Historical `v0.1.0` build playbook (2026-11-23) — superseded by the current codebase (`v0.1.7`). See `SPEC.md`, `README.md`, and `INSTALL.md` for current architecture and manifests.
+
 # InfraSmith Build Phase 5: Hermetic 8-Harness Installer, Vendored Visual Assets, Crew Spark (`✦`) & Complete Verification Suite
 
 <!-- MAESTRO:MODEL tier="high" effort="high" reason="Writing the hardened hermetic 8-harness installer (RT-GATE-10), deterministic Dark/Light visual asset generator, and comprehensive hostile/security/enclave/DomainCraft/memory/parity tests requires thorough edge-case coverage and zero false-positive verification." -->

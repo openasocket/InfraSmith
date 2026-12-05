@@ -1,3 +1,5 @@
+> [!NOTE] Historical `v0.1.0` build playbook (2026-11-23) — superseded by the current codebase (`v0.1.7`). See `SPEC.md`, `README.md`, and `INSTALL.md` for current architecture and manifests.
+
 # InfraSmith Build Phase 2: Core, Branch & Memory Skills (`skills/`) and Native Subagents (`agents/`)
 
 <!-- MAESTRO:MODEL tier="medium" effort="medium" reason="Authoring structured Crew Persona skills and subagent definitions requires strong domain depth in SRE/IaC/FinOps/DomainCraft/enclaves and exact AGENTS.md parity." -->
