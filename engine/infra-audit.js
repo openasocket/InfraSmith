@@ -23,6 +23,7 @@ const {
   probeToolAvailability,
   scrubChildEnv,
 } = require('./tool-runner');
+const { auditRolloutReadiness } = require('./rollout-audit');
 const {
   DEFAULT_DOMAINCRAFT_CEILINGS,
   normalizeEnclavePosture,
@@ -63,6 +64,8 @@ const DEFAULT_CHECKS = Object.freeze([
   'enclave',
   'worktree',
   'state',
+  'rollout',
+  'migrations',
 ]);
 
 const CHECK_ALIASES = Object.freeze({
@@ -75,6 +78,10 @@ const CHECK_ALIASES = Object.freeze({
   iac: ['tools', 'enclave', 'worktree', 'state'],
   isolation: ['worktree'],
   terraform: ['state', 'tools'],
+  gate2: ['rollout', 'migrations'],
+  deploy: ['rollout', 'migrations'],
+  migration: ['migrations'],
+  probes: ['rollout'],
 });
 
 const SEVERITY_RANK = Object.freeze({
@@ -1460,6 +1467,16 @@ function runInfraAudit(opts = {}) {
     allFindings.push(...res.findings);
   }
 
+  if (checks.has('rollout') || checks.has('migrations')) {
+    const res = auditRolloutReadiness(targetRoot, {
+      files,
+      projectCfg,
+      runRollout: checks.has('rollout'),
+      runMigrations: checks.has('migrations'),
+    });
+    allFindings.push(...res.findings);
+  }
+
   const explicitTools = CORE_AUDIT_TOOLS.filter((t) => checks.has(t));
   if (checks.has('tools') || explicitTools.length > 0) {
     const selectedTools = explicitTools.length > 0 ? new Set(explicitTools) : new Set(CORE_AUDIT_TOOLS);
@@ -1608,6 +1625,7 @@ module.exports = {
   auditComposeWorktreeIsolation,
   auditTerraformBackendLocking,
   auditWorktreeAndState,
+  auditRolloutReadiness,
   runCoreToolsAudit,
   buildCompactSummary,
   runDoctor,
