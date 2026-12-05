@@ -193,7 +193,7 @@ When installed standalone (outside an explicit Crew Studio orchestrator), InfraS
 - `CREW_PORT_BASE=<port>` — per-worktree port offset enforced in local dev/test harnesses to avoid port collisions across concurrent agents.
 - `CREW_DB_PATH=<path>` — per-worktree database path isolation for local dev/test runs.
 - `CREW_TMP_DIR=<path>` — per-worktree temporary directory root (also honored by InfraSmith session state when `INFRASMITH_STATE_DIR` is unset).
-- `CREW_GIT_TRAILERS=0` — opts out of the default single-line `Crew:` Git commit trailer (can also be disabled via `"gitTrailers": false` in `.crew.json` or `$CREW_CONFIG_DIR/registry.json`).
+- `CREW_GIT_TRAILERS=0` — opts out of the default single-line `Crew:` Git commit trailer (can also be disabled via `"gitTrailers": false` in `.crew.json` or `$CREW_CONFIG_DIR/registry.json`); structured bulleted commit bodies and explicit written Markdown release notes (`--notes`/`--notes-file`, never bare `--generate-notes`) still apply.
 
 ---
 

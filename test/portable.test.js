@@ -216,9 +216,24 @@ test('portable: AGENTS.md <= 110 lines, matches skills/infrasmith/SKILL.md body 
     'Grounded Candor (Anti-Sycophancy)',
     'No filler praise',
     'compliment sandwiches',
+    'Crew: InfraSmith <https://thecrewis.here/infrasmith>',
+    'CREW_GIT_TRAILERS=0',
+    '"gitTrailers": false',
+    'bulleted body',
+    "--generate-notes",
+    "## What's Changed",
+    '**Full Changelog**',
   ];
   for (const phrase of requiredPhrases) {
     assert.ok(agentsRaw.includes(phrase), `AGENTS.md missing required phrase: ${phrase}`);
+  }
+
+  // Verify fleet-wide Git commit trailer + structured commit/release notes policy across all commit/release instruction files
+  for (const rel of ['agents/infrasmith.md', 'skills/infrasmith-deploy/SKILL.md', '.github/copilot-instructions.md', 'rules/infrasmith.mdc']) {
+    const raw = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    for (const phrase of ['CREW_GIT_TRAILERS=0', '"gitTrailers": false', 'Crew: InfraSmith', 'bulleted body', '--generate-notes', "What's Changed", 'Full Changelog']) {
+      assert.ok(raw.includes(phrase), `${rel} missing required commit/release policy phrase: ${phrase}`);
+    }
   }
 
   // Verify operational upgrade coverage across branch skills

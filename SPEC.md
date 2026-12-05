@@ -21,7 +21,7 @@ InfraSmith/
 ├── CREW_PROTOCOL.md                        # 13-Persona Crew Universe wire protocol, single-owner store & 3-Tier Memory spec
 ├── SPEC.md                                 # This engineering specification
 ├── LICENSE                                 # MIT License (InfraSmith Contributors, 2026)
-├── package.json                            # Zero-dependency Node >=18 package ("name": "infrasmith", "version": "0.1.7")
+├── package.json                            # Zero-dependency Node >=18 package ("name": "infrasmith", "version": "0.1.8")
 ├── crew-persona.json                       # Self-describing Crew persona descriptor (pipelinePriority: 70, installerTargets)
 ├── favicon.ico                             # Valid 4-byte ICO header root favicon
 ├── .infrasmith.json                        # Censored single-owner store (shared in Git by default)
@@ -310,3 +310,4 @@ Every JSONL line is scrubbed via `SENSITIVE_TEXT`, terminated with LF (`\n`, zer
 3. Exact Canonical Pitch String parity holds across `package.json` and all 9-harness JSON manifests (including `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json`); `hooks/hooks.json` and `skills/plugin.json` do not exist.
 4. Standalone mode defaults to 0-byte silent standby, and active empty-workspace `SessionStart` context stays `<= 1100` estimated tokens.
 5. Zero tracked files contain local OS home paths, local workspace directory names, or raw secrets.
+6. Every persona/agent instruction file governing commits or releases enforces: (a) a clear subject line + bulleted commit body (what changed + verification; never bare 1-line commits) + single-line `Crew:` trailer (skipped only if `CREW_GIT_TRAILERS=0` or `"gitTrailers": false`), and (b) explicit written Markdown GitHub Release notes (`--notes` / `--notes-file` with `## What's Changed`, highlights, commits, verification, and `**Full Changelog**` compare link; never bare `--generate-notes`).
