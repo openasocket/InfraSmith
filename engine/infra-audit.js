@@ -24,6 +24,13 @@ const {
   scrubChildEnv,
 } = require('./tool-runner');
 const { auditRolloutReadiness } = require('./rollout-audit');
+const { resolveCloudPricingDataset } = require('./datasets');
+const {
+  estimateOfflineFinopsDelta,
+  computeSloBurnRates,
+  auditRetentionTtls,
+  validateSlsaProvenanceOffline,
+} = require('./finops-offline');
 const {
   DEFAULT_DOMAINCRAFT_CEILINGS,
   normalizeEnclavePosture,
@@ -1070,6 +1077,7 @@ function runCoreToolsAudit(targetRoot, files, opts = {}) {
     : fs.existsSync(path.join(targetRoot, 'policies'))
       ? 'policies'
       : null;
+  const cisRegoDir = typeof opts.cisRegoDir === 'string' && opts.cisRegoDir.trim() ? opts.cisRegoDir.trim() : null;
   const manifestFiles = files.filter(
     (f) =>
       /\.(?:ya?ml|tf|tf\.json|bicep)$/i.test(f) &&
@@ -1187,13 +1195,20 @@ function runCoreToolsAudit(targetRoot, files, opts = {}) {
         recordTool(toolId, res.ok ? 'ok' : 'findings', { exitCode: res.exitCode, findings: toolFindings.length });
       }
     } else if (toolId === 'conftest') {
-      if (!hasPolicyDir || manifestFiles.length === 0) {
-        recordTool(toolId, 'skipped', { reason: 'no policy/ dir or manifests' });
+      const policyArgs = [];
+      if (hasPolicyDir) {
+        policyArgs.push('-p', hasPolicyDir);
+      }
+      if (cisRegoDir) {
+        policyArgs.push('-p', cisRegoDir);
+      }
+      if (policyArgs.length === 0 || manifestFiles.length === 0) {
+        recordTool(toolId, 'skipped', { reason: 'no policy/ or cis-rego dir or manifests' });
         continue;
       }
       const res = runToolReadOnly(
         'conftest',
-        ['test', '--output', 'json', '--policy', hasPolicyDir, ...manifestFiles.slice(0, 32)],
+        ['test', '--output', 'json', ...policyArgs, ...manifestFiles.slice(0, 32)],
         perToolOpts
       );
       rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
@@ -1203,7 +1218,11 @@ function runCoreToolsAudit(targetRoot, files, opts = {}) {
         const parsed = safeJsonParse(res.stdout);
         const toolFindings = parseConftestOutput(parsed);
         findings.push(...toolFindings);
-        recordTool(toolId, res.ok ? 'ok' : 'findings', { exitCode: res.exitCode, findings: toolFindings.length });
+        recordTool(toolId, res.ok ? 'ok' : 'findings', {
+          exitCode: res.exitCode,
+          findings: toolFindings.length,
+          ...(cisRegoDir ? { cisRegoApplied: true } : {}),
+        });
       }
     } else if (toolId === 'hadolint') {
       if (dockerfiles.length === 0) {
@@ -1330,6 +1349,11 @@ function buildCompactSummary({
   targetRoot,
   outDir,
   maxBytes,
+  datasetStatus = null,
+  offlineFinops = null,
+  sloBurnBudget = null,
+  retentionTtlFindings = null,
+  slsaStatus = null,
 }) {
   const budget = clampSummaryBytes(maxBytes);
   const sorted = sortFindings(findings);
@@ -1344,6 +1368,11 @@ function buildCompactSummary({
     counts,
     topFindings: sorted.slice(0, MAX_TOP_FINDINGS),
     toolStatus,
+    ...(datasetStatus ? { datasetStatus } : {}),
+    ...(offlineFinops ? { offlineFinops } : {}),
+    ...(sloBurnBudget ? { sloBurnBudget } : {}),
+    ...(retentionTtlFindings ? { retentionTtlFindings } : {}),
+    ...(slsaStatus ? { slsaStatus } : {}),
     artifactPath: null,
     truncated: sorted.length > MAX_TOP_FINDINGS,
   };
@@ -1362,6 +1391,11 @@ function buildCompactSummary({
       counts,
       findings: sorted,
       toolStatus,
+      ...(datasetStatus ? { datasetStatus } : {}),
+      ...(offlineFinops ? { offlineFinops } : {}),
+      ...(sloBurnBudget ? { sloBurnBudget } : {}),
+      ...(retentionTtlFindings ? { retentionTtlFindings } : {}),
+      ...(slsaStatus ? { slsaStatus } : {}),
       rawToolOutputs: scrubRawOutputs(rawOutputs),
     };
     const { artifactDisplayPath } = writeRawReportAtomic(targetRoot, outDir, fullReport);
@@ -1378,7 +1412,7 @@ function buildCompactSummary({
     serialized = JSON.stringify(summary);
   }
 
-  // Final fallback: compact toolStatus to simple status strings if still over budget.
+  // Secondary fallback: compact toolStatus to simple status strings if still over budget.
   if (Buffer.byteLength(serialized, 'utf8') > budget) {
     summary.truncated = true;
     const compactTools = {};
@@ -1386,6 +1420,44 @@ function buildCompactSummary({
       compactTools[k] = typeof v === 'string' ? v : v.status || 'unknown';
     }
     summary.toolStatus = compactTools;
+    serialized = JSON.stringify(summary);
+  }
+
+  // Tertiary fallback: compact Phase 2 dataset/FinOps/SLO/TTL/SLSA blocks if still over budget.
+  if (Buffer.byteLength(serialized, 'utf8') > budget && summary.retentionTtlFindings) {
+    summary.truncated = true;
+    summary.retentionTtlFindings = {
+      count: summary.retentionTtlFindings.count || 0,
+      truncated: true,
+    };
+    serialized = JSON.stringify(summary);
+  }
+  if (Buffer.byteLength(serialized, 'utf8') > budget && summary.slsaStatus) {
+    summary.truncated = true;
+    summary.slsaStatus = {
+      valid: Boolean(summary.slsaStatus.valid),
+      status: summary.slsaStatus.status || 'unknown',
+      errorCount: summary.slsaStatus.errorCount || 0,
+    };
+    serialized = JSON.stringify(summary);
+  }
+  if (Buffer.byteLength(serialized, 'utf8') > budget && summary.offlineFinops) {
+    summary.truncated = true;
+    summary.offlineFinops = {
+      status: summary.offlineFinops.status,
+      pricingSource: summary.offlineFinops.pricingSource,
+      verdict: summary.offlineFinops.verdict,
+      proposedMonthlyUsd: summary.offlineFinops.proposedMonthlyUsd,
+      deltaMonthlyUsd: summary.offlineFinops.deltaMonthlyUsd,
+    };
+    serialized = JSON.stringify(summary);
+  }
+  if (Buffer.byteLength(serialized, 'utf8') > budget && summary.sloBurnBudget) {
+    summary.truncated = true;
+    summary.sloBurnBudget = {
+      availabilityPct: summary.sloBurnBudget.availabilityPct,
+      errorBudgetMinutes30d: summary.sloBurnBudget.errorBudgetMinutes30d,
+    };
     serialized = JSON.stringify(summary);
   }
 
@@ -1446,6 +1518,44 @@ function runInfraAudit(opts = {}) {
   let toolStatus = {};
   let rawOutputs = {};
 
+  // Resolve verified offline cloud-pricing dataset (on demand; zero network I/O).
+  const datasetResolved = resolveCloudPricingDataset({
+    env: opts.env,
+    crewConfigDir: opts.crewConfigDir,
+  });
+  const datasetStatus = {
+    dataset: datasetResolved.dataset,
+    status: datasetResolved.status,
+    version: datasetResolved.version || null,
+    providers: Object.keys(datasetResolved.pricingFiles || {}).sort(),
+    cisRegoCount: Array.isArray(datasetResolved.cisRegoFiles) ? datasetResolved.cisRegoFiles.length : 0,
+    slsaSchemaCount: Array.isArray(datasetResolved.slsaSchemaFiles) ? datasetResolved.slsaSchemaFiles.length : 0,
+    ...(datasetResolved.status === 'not-synced' ? { syncHint: datasetResolved.syncHint } : {}),
+    ...(datasetResolved.integrityError
+      ? {
+          integrityError: {
+            code: datasetResolved.integrityError.code,
+            message: scrubString(datasetResolved.integrityError.message, 160),
+          },
+        }
+      : {}),
+  };
+
+  let datasetIntegrityFindingEmitted = false;
+  if (datasetResolved.status === 'integrity-error') {
+    datasetIntegrityFindingEmitted = true;
+    allFindings.push(
+      makeFinding({
+        id: 'DATASET-INTEGRITY-ERROR',
+        gate: 'IaC-Reproducible',
+        severity: 'critical',
+        source: 'builtin:datasets',
+        file: '.crew/datasets/cloud-pricing',
+        message: `Refusing tampered cloud-pricing dataset (${datasetResolved.integrityError ? datasetResolved.integrityError.code : 'UNKNOWN'}): ${datasetResolved.integrityError ? datasetResolved.integrityError.message : 'integrity verification failed'}`,
+      })
+    );
+  }
+
   if (checks.has('actions')) {
     const res = auditGitHubActions(targetRoot, files);
     allFindings.push(...res.findings);
@@ -1477,6 +1587,101 @@ function runInfraAudit(opts = {}) {
     allFindings.push(...res.findings);
   }
 
+  let offlineFinops = null;
+  if (opts.offlineFinops || opts.plan) {
+    const planFileLabel = opts.plan ? toPosixRel(path.basename(String(opts.plan))) : undefined;
+    const finopsRes = estimateOfflineFinopsDelta(opts.plan || null, {
+      targetDir: targetRoot,
+      files,
+      projectCfg,
+      enclavePosture,
+      env: opts.env,
+      crewConfigDir: opts.crewConfigDir,
+      planFile: planFileLabel,
+    });
+    for (const f of finopsRes.findings || []) {
+      if (f.id === 'DATASET-INTEGRITY-ERROR' && datasetIntegrityFindingEmitted) continue;
+      allFindings.push(makeFinding(f));
+    }
+    offlineFinops = {
+      status: finopsRes.status,
+      pricingSource: finopsRes.pricingSource,
+      verdict: finopsRes.verdict,
+      currency: finopsRes.currency,
+      baselineMonthlyUsd: finopsRes.baselineMonthlyUsd,
+      proposedMonthlyUsd: finopsRes.proposedMonthlyUsd,
+      deltaMonthlyUsd: finopsRes.deltaMonthlyUsd,
+      gpuMonthlyUsd: finopsRes.gpuMonthlyUsd,
+      totalStorageGb: finopsRes.totalStorageGb,
+      resourceCount: finopsRes.resourceCount,
+      pricedCount: finopsRes.pricedCount,
+      unpricedCount: finopsRes.unpricedCount,
+      caps: finopsRes.caps,
+      ...(finopsRes.status === 'not-synced' ? { syncHint: finopsRes.syncHint } : {}),
+    };
+  }
+
+  let sloBurnBudget = null;
+  if (opts.sloBudget || (projectCfg && projectCfg.sloTargets)) {
+    const sloRes = computeSloBurnRates((projectCfg && projectCfg.sloTargets) || {}, {
+      targetDir: targetRoot,
+      files,
+    });
+    for (const f of sloRes.findings || []) {
+      allFindings.push(makeFinding(f));
+    }
+    sloBurnBudget = {
+      availabilityPct: sloRes.availabilityPct,
+      windowDays: sloRes.windowDays,
+      errorBudgetMinutes30d: sloRes.errorBudgetMinutes30d,
+      p95LatencyMs: sloRes.p95LatencyMs,
+      rollbackSloSeconds: sloRes.rollbackSloSeconds,
+      rollbackSloCompliant: sloRes.rollbackSloCompliant,
+      burnRates: sloRes.burnRates,
+      prometheusAlerts: sloRes.prometheusAlerts,
+    };
+  }
+
+  let retentionTtlFindings = null;
+  if (opts.offlineFinops || opts.sloBudget) {
+    const retRes = auditRetentionTtls(targetRoot, { files });
+    for (const f of retRes.findings || []) {
+      allFindings.push(makeFinding(f));
+    }
+    retentionTtlFindings = {
+      scannedFiles: retRes.scannedFiles,
+      checkedResources: retRes.checkedResources,
+      count: retRes.findings.length,
+      findings: retRes.findings.slice(0, 10),
+    };
+  }
+
+  let slsaStatus = null;
+  if (opts.slsa) {
+    const slsaRes = validateSlsaProvenanceOffline(opts.slsa, {
+      targetRoot,
+      env: opts.env,
+      crewConfigDir: opts.crewConfigDir,
+    });
+    for (const f of slsaRes.findings || []) {
+      if (f.id === 'DATASET-INTEGRITY-ERROR' && datasetIntegrityFindingEmitted) continue;
+      allFindings.push(makeFinding(f));
+    }
+    slsaStatus = {
+      valid: slsaRes.valid,
+      status: slsaRes.status,
+      schemaSource: slsaRes.schemaSource,
+      datasetStatus: slsaRes.datasetStatus,
+      schemaFile: slsaRes.schemaFile,
+      subjectCount: slsaRes.subjectCount,
+      builderId: slsaRes.builderId ? scrubString(slsaRes.builderId, 120) : null,
+      predicateType: slsaRes.predicateType,
+      errorCount: slsaRes.errors.length,
+      errors: slsaRes.errors.slice(0, 5).map((e) => scrubString(e, 160)),
+      ...(slsaRes.datasetStatus === 'not-synced' ? { syncHint: slsaRes.syncHint } : {}),
+    };
+  }
+
   const explicitTools = CORE_AUDIT_TOOLS.filter((t) => checks.has(t));
   if (checks.has('tools') || explicitTools.length > 0) {
     const selectedTools = explicitTools.length > 0 ? new Set(explicitTools) : new Set(CORE_AUDIT_TOOLS);
@@ -1490,6 +1695,7 @@ function runInfraAudit(opts = {}) {
       platform: opts.platform,
       binaryPaths: opts.binaryPaths,
       selectedTools,
+      cisRegoDir: datasetResolved.ok ? datasetResolved.cisRegoDir : null,
     });
     toolStatus = res.toolStatus;
     rawOutputs = res.rawOutputs;
@@ -1516,6 +1722,11 @@ function runInfraAudit(opts = {}) {
     targetRoot,
     outDir: opts.outDir || opts.out || null,
     maxBytes,
+    datasetStatus,
+    offlineFinops,
+    sloBurnBudget,
+    retentionTtlFindings,
+    slsaStatus,
   });
 }
 
@@ -1530,6 +1741,10 @@ function parseCliArgs(argv) {
     checks: null,
     enclave: null,
     outDir: null,
+    plan: null,
+    slsa: null,
+    sloBudget: false,
+    offlineFinops: false,
     doctor: false,
     json: true,
     maxBytes: MAX_SUMMARY_BYTES,
@@ -1547,6 +1762,18 @@ function parseCliArgs(argv) {
       opts.json = true;
     } else if (a === '--prefer-foundry') {
       opts.preferFoundry = true;
+    } else if (a === '--slo-budget') {
+      opts.sloBudget = true;
+    } else if (a === '--offline-finops') {
+      opts.offlineFinops = true;
+    } else if (a === '--plan' && i + 1 < args.length) {
+      opts.plan = args[++i];
+    } else if (a.startsWith('--plan=')) {
+      opts.plan = a.slice('--plan='.length);
+    } else if (a === '--slsa' && i + 1 < args.length) {
+      opts.slsa = args[++i];
+    } else if (a.startsWith('--slsa=')) {
+      opts.slsa = a.slice('--slsa='.length);
     } else if (a === '--target' && i + 1 < args.length) {
       opts.target = args[++i];
     } else if (a.startsWith('--target=')) {
@@ -1583,7 +1810,7 @@ function main(argv = process.argv.slice(2)) {
   if (opts.help) {
     process.stdout.write(
       `${JSON.stringify({
-        usage: 'infrasmith-audit [--target <dir>] [--checks <csv>] [--enclave [posture]] [--out <dir>] [--doctor] [--json] [--max-bytes <n>]',
+        usage: 'infrasmith-audit [--target <dir>] [--checks <csv>] [--enclave [posture]] [--plan <tfplan.json>] [--slsa <provenance.json>] [--slo-budget] [--offline-finops] [--out <dir>] [--doctor] [--json] [--max-bytes <n>]',
         checks: DEFAULT_CHECKS,
         tools: CORE_AUDIT_TOOLS,
         maxSummaryBytes: MAX_SUMMARY_BYTES,
