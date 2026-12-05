@@ -1,0 +1,1616 @@
+#!/usr/bin/env node
+'use strict';
+
+// Deterministic local IaC, Supply-Chain & FinOps Audit Engine for InfraSmith.
+// Zero external dependencies; strict shell: false tool execution via engine/tool-runner.js;
+// fail-closed symlink rejection & target containment via lib/fs-safe.js;
+// compact <= 8 KiB JSON summaries with atomic raw-report spill to .local/ or --out.
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const {
+  assertNotSymlinkIfExists,
+  assertNoSymlinkSegments,
+  readFileSafeSync,
+  readJsonObjectSafeSync,
+  writeFileAtomicSync,
+} = require('../lib/fs-safe');
+const {
+  INFRA_TOOL_CATALOG,
+  runToolReadOnly,
+  probeToolAvailability,
+  scrubChildEnv,
+} = require('./tool-runner');
+const {
+  DEFAULT_DOMAINCRAFT_CEILINGS,
+  normalizeEnclavePosture,
+  validateDeployTargetForEnclave,
+  extractDeployTargets,
+  findIamWildcard,
+  findUnboundedFinOps,
+  findUnsafeWeightFormat,
+  findDomainCraftFinOpsViolation,
+  findSovereignChainViolation,
+} = require('../hooks/enclave');
+const {
+  findSensitiveMatch,
+  sanitizeText,
+} = require('../hooks/deploy');
+
+const SCHEMA_VERSION = '1.0.0';
+const MAX_SUMMARY_BYTES = 8192;
+const MIN_SUMMARY_BYTES = 1024;
+const MAX_ALLOWED_SUMMARY_BYTES = 65536;
+const MAX_SCAN_FILE_BYTES = 512 * 1024;
+const MAX_SCANNED_FILES = 2000;
+const MAX_TOP_FINDINGS = 40;
+
+const CORE_AUDIT_TOOLS = Object.freeze([
+  'opentofu',
+  'infracost',
+  'tflint',
+  'trivy',
+  'conftest',
+  'hadolint',
+  'actionlint',
+]);
+
+const DEFAULT_CHECKS = Object.freeze([
+  'tools',
+  'actions',
+  'enclave',
+  'worktree',
+  'state',
+]);
+
+const CHECK_ALIASES = Object.freeze({
+  all: DEFAULT_CHECKS,
+  gha: ['actions'],
+  workflows: ['actions'],
+  'supply-chain': ['actions', 'enclave'],
+  iam: ['enclave'],
+  finops: ['enclave', 'tools'],
+  iac: ['tools', 'enclave', 'worktree', 'state'],
+  isolation: ['worktree'],
+  terraform: ['state', 'tools'],
+});
+
+const SEVERITY_RANK = Object.freeze({
+  critical: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+  info: 4,
+});
+
+const SKIPPED_DIRS = new Set([
+  '.git',
+  'node_modules',
+  '.local',
+  '.sloptimize',
+  'rustygraphify-out',
+  '.maestro',
+  '.ai-audit',
+  'coverage',
+  'dist',
+  '.terraform',
+  '.terragrunt-cache',
+  '__pycache__',
+  '.venv',
+  'venv',
+]);
+
+const SKIPPED_REL_DIR_PREFIXES = [
+  '.crew/flashmob',
+];
+
+// Directories containing non-IaC source/docs/harness metadata skipped by static policy scans
+// to avoid false positives on tests, documentation examples, and hook regexes.
+const NON_IAC_PREFIXES = [
+  'test/',
+  'tests/',
+  'docs/',
+  'skills/',
+  'agents/',
+  'hooks/',
+  'engine/',
+  'lib/',
+  'scripts/',
+  'assets/',
+  'rules/',
+  'pi-extension/',
+  '.opencode/',
+  '.claude-plugin/',
+  '.codex-plugin/',
+  '.cursor-plugin/',
+  '.grok-plugin/',
+  '.github/plugin/',
+];
+
+const NON_IAC_ROOT_FILES = new Set([
+  'package.json',
+  'package-lock.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'tsconfig.json',
+  'plugin.json',
+  'crew-persona.json',
+  'gemini-extension.json',
+]);
+
+const UNSAFE_WEIGHT_EXT_RE = /\.(?:pkl|pickle|joblib|pt|pth|ckpt)$/i;
+const DOCKERFILE_BASE_RE = /^(?:dockerfile(?:\.[a-z0-9._-]+)?|.+\.dockerfile)$/i;
+const COMPOSE_BASE_RE = /^(?:docker-)?compose(?:\.[a-z0-9._-]+)?\.ya?ml$/i;
+const TF_FILE_RE = /\.(?:tf|tfvars|tf\.json)$/i;
+const TFSTATE_FILE_RE = /\.tfstate(?:\.backup|\.[a-z0-9._-]+)?$/i;
+const WORKFLOW_FILE_RE = /^\.github\/workflows\/[^/]+\.ya?ml$/i;
+const ACTION_SHA_PIN_RE = /@[0-9a-f]{40}$/i;
+const DOCKER_DIGEST_PIN_RE = /@sha256:[0-9a-f]{64}$/i;
+
+function toPosixRel(relPath) {
+  return String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+function clampSummaryBytes(value) {
+  if (value === undefined || value === null) return MAX_SUMMARY_BYTES;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return MAX_SUMMARY_BYTES;
+  return Math.max(MIN_SUMMARY_BYTES, Math.min(MAX_ALLOWED_SUMMARY_BYTES, Math.floor(n)));
+}
+
+function scrubString(value, maxLen = 200) {
+  const s = String(value || '');
+  if (!s) return '';
+  if (!findSensitiveMatch(s)) {
+    return s.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, maxLen);
+  }
+  const cleaned = sanitizeText(s, maxLen);
+  if (findSensitiveMatch(cleaned)) {
+    return '[redacted]';
+  }
+  return cleaned;
+}
+
+function normalizeSeverity(sev) {
+  const s = String(sev || 'medium').trim().toLowerCase();
+  if (s === 'critical' || s === 'error' || s === 'fatal') return 'critical';
+  if (s === 'high') return 'high';
+  if (s === 'medium' || s === 'warning' || s === 'warn') return 'medium';
+  if (s === 'low' || s === 'style') return 'low';
+  return 'info';
+}
+
+function makeFinding({ id, gate, severity, source, file, line, message }) {
+  const finding = {
+    id: String(id || 'INFRA-FINDING').slice(0, 64),
+    gate: String(gate || 'IaC-Reproducible'),
+    severity: normalizeSeverity(severity),
+    source: String(source || 'builtin').slice(0, 48),
+    file: toPosixRel(file || '.').slice(0, 160),
+    message: scrubString(message || '', 200),
+  };
+  if (Number.isInteger(line) && line > 0) {
+    finding.line = line;
+  }
+  return finding;
+}
+
+function parseChecks(rawChecks) {
+  if (!rawChecks) return new Set(DEFAULT_CHECKS);
+  const tokens = Array.isArray(rawChecks)
+    ? rawChecks
+    : String(rawChecks)
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+  if (tokens.length === 0) return new Set(DEFAULT_CHECKS);
+
+  const selected = new Set();
+  for (const tok of tokens) {
+    if (Object.prototype.hasOwnProperty.call(CHECK_ALIASES, tok)) {
+      for (const expanded of CHECK_ALIASES[tok]) selected.add(expanded);
+    } else if (DEFAULT_CHECKS.includes(tok) || CORE_AUDIT_TOOLS.includes(tok)) {
+      selected.add(tok);
+    }
+  }
+  return selected.size > 0 ? selected : new Set(DEFAULT_CHECKS);
+}
+
+function assertContainedPath(targetRoot, relPath) {
+  const normRel = toPosixRel(relPath);
+  if (!normRel || normRel.startsWith('/') || normRel.includes('\0')) {
+    throw new Error(`Invalid relative audit path: ${relPath}`);
+  }
+  const absPath = path.resolve(targetRoot, normRel);
+  const relCheck = path.relative(targetRoot, absPath);
+  if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+    throw new Error(`Path escapes audit target root: ${relPath}`);
+  }
+  assertNoSymlinkSegments(targetRoot, normRel, 'audit target');
+  return absPath;
+}
+
+function readContainedFileSync(targetRoot, relPath, maxBytes = MAX_SCAN_FILE_BYTES) {
+  const absPath = assertContainedPath(targetRoot, relPath);
+  return readFileSafeSync(absPath, { maxBytes, encoding: 'utf8', missingOk: false });
+}
+
+function collectTargetFiles(targetRoot) {
+  const rootStat = assertNotSymlinkIfExists(targetRoot, 'target directory');
+  if (!rootStat || !rootStat.isDirectory()) {
+    throw new Error(`Audit target directory does not exist or is not a directory: ${targetRoot}`);
+  }
+
+  const allFiles = [];
+  const stack = [''];
+
+  while (stack.length > 0) {
+    const relDir = stack.pop();
+    const absDir = relDir ? path.join(targetRoot, relDir) : targetRoot;
+    const entries = fs.readdirSync(absDir).sort();
+
+    for (const name of entries) {
+      const relPath = relDir ? `${relDir}/${name}` : name;
+      const absPath = path.join(absDir, name);
+      const st = fs.lstatSync(absPath);
+
+      if (st.isSymbolicLink()) {
+        throw new Error(`Refusing symlink in audit target: ${relPath}`);
+      }
+
+      if (st.isDirectory()) {
+        if (SKIPPED_DIRS.has(name)) continue;
+        if (SKIPPED_REL_DIR_PREFIXES.includes(relPath)) continue;
+        stack.push(relPath);
+      } else if (st.isFile()) {
+        allFiles.push(relPath);
+        if (allFiles.length >= MAX_SCANNED_FILES) {
+          return { files: allFiles, truncatedWalk: true };
+        }
+      }
+    }
+  }
+
+  return { files: allFiles, truncatedWalk: false };
+}
+
+function isPolicyScannableFile(relPath) {
+  const norm = toPosixRel(relPath);
+  const lower = norm.toLowerCase();
+  const base = path.posix.basename(lower);
+
+  if (NON_IAC_ROOT_FILES.has(lower)) return false;
+  for (const prefix of NON_IAC_PREFIXES) {
+    if (lower.startsWith(prefix)) return false;
+  }
+  if (lower.endsWith('.md') || lower.endsWith('.svg') || lower.endsWith('.png') || lower.endsWith('.ico')) {
+    return false;
+  }
+
+  if (UNSAFE_WEIGHT_EXT_RE.test(lower)) return true;
+  if (TF_FILE_RE.test(lower)) return true;
+  if (DOCKERFILE_BASE_RE.test(base)) return true;
+  if (COMPOSE_BASE_RE.test(base)) return true;
+  if (WORKFLOW_FILE_RE.test(lower)) return true;
+  if (base === '.infrasmith.json' || base === 'tool-manifest.json') return true;
+  if (/\.(?:ya?ml|json|hcl|toml|rego|bicep|py|sh)$/i.test(lower)) return true;
+  return false;
+}
+
+function findLineNumber(text, pattern) {
+  const lines = String(text || '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    if (pattern.test(lines[i])) return i + 1;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Built-in GitHub Actions Supply-Chain Auditor
+// ---------------------------------------------------------------------------
+
+function parseInlinePermissions(rawValue) {
+  const perms = {};
+  const inner = rawValue.replace(/^\{|\}$/g, '');
+  for (const part of inner.split(',')) {
+    const idx = part.indexOf(':');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim().toLowerCase();
+    const val = part.slice(idx + 1).trim().replace(/^["']|["']$/g, '').toLowerCase();
+    if (key) perms[key] = val;
+  }
+  return perms;
+}
+
+function auditGitHubActionsContent(relPath, content) {
+  const findings = [];
+  const lines = String(content || '').split(/\r?\n/);
+
+  let hasTopLevelPermissions = false;
+  const permissionBlocks = [];
+  let activePermBlock = null;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const lineNum = i + 1;
+    const rawLine = lines[i];
+    const withoutComment = rawLine.replace(/(^|\s)#.*$/, '');
+    const trimmed = withoutComment.trim();
+
+    if (!trimmed) continue;
+
+    const indent = rawLine.length - rawLine.trimStart().length;
+
+    // Close active multi-line permissions block when indentation returns to <= block indent.
+    if (activePermBlock && indent <= activePermBlock.indent) {
+      permissionBlocks.push(activePermBlock);
+      activePermBlock = null;
+    }
+
+    if (activePermBlock && indent > activePermBlock.indent) {
+      const kv = /^([a-z0-9_-]+)\s*:\s*([a-z0-9_-]+)/i.exec(trimmed);
+      if (kv) {
+        activePermBlock.entries[kv[1].toLowerCase()] = kv[2].toLowerCase();
+      }
+      continue;
+    }
+
+    // Detect top-level or job-level permissions declaration.
+    const permMatch = /^permissions\s*:\s*(.*)$/i.exec(trimmed);
+    if (permMatch) {
+      if (indent === 0) hasTopLevelPermissions = true;
+      const rhs = permMatch[1].trim().replace(/^["']|["']$/g, '');
+      if (/^write-all$/i.test(rhs)) {
+        findings.push(
+          makeFinding({
+            id: 'GHA-PERMISSIONS-WILDCARD',
+            gate: 'IaC-Reproducible',
+            severity: 'critical',
+            source: 'builtin:actions',
+            file: relPath,
+            line: lineNum,
+            message: 'GitHub Actions workflow grants wildcard permissions: write-all — scope to least-privilege read/write keys',
+          })
+        );
+      } else if (rhs.startsWith('{')) {
+        permissionBlocks.push({
+          line: lineNum,
+          indent,
+          entries: parseInlinePermissions(rhs),
+        });
+      } else if (!rhs) {
+        activePermBlock = { line: lineNum, indent, entries: {} };
+      }
+      continue;
+    }
+
+    // Detect `uses:` references in steps or reusable workflows.
+    const usesMatch = /^(?:-\s*)?uses\s*:\s*["']?([^"'\s#]+)["']?/.exec(trimmed);
+    if (usesMatch) {
+      const ref = usesMatch[1];
+      if (ref.startsWith('./') || ref.startsWith('../')) {
+        continue;
+      }
+      if (ref.startsWith('docker://')) {
+        if (!DOCKER_DIGEST_PIN_RE.test(ref)) {
+          findings.push(
+            makeFinding({
+              id: 'GHA-UNPINNED-ACTION',
+              gate: 'IaC-Reproducible',
+              severity: 'high',
+              source: 'builtin:actions',
+              file: relPath,
+              line: lineNum,
+              message: `Unpinned docker action "${ref}" — pin to an immutable @sha256:<64-hex> digest`,
+            })
+          );
+        }
+        continue;
+      }
+
+      if (!ACTION_SHA_PIN_RE.test(ref)) {
+        findings.push(
+          makeFinding({
+            id: 'GHA-UNPINNED-ACTION',
+            gate: 'IaC-Reproducible',
+            severity: 'high',
+            source: 'builtin:actions',
+            file: relPath,
+            line: lineNum,
+            message: `Unpinned GitHub Action "${ref}" — pin to a full 40-hex commit SHA instead of a mutable tag/branch`,
+          })
+        );
+      }
+    }
+  }
+
+  if (activePermBlock) {
+    permissionBlocks.push(activePermBlock);
+  }
+
+  if (!hasTopLevelPermissions) {
+    findings.push(
+      makeFinding({
+        id: 'GHA-PERMISSIONS-MISSING',
+        gate: 'IaC-Reproducible',
+        severity: 'medium',
+        source: 'builtin:actions',
+        file: relPath,
+        line: 1,
+        message: 'GitHub Actions workflow is missing an explicit top-level least-privilege permissions block',
+      })
+    );
+  }
+
+  for (const block of permissionBlocks) {
+    if (block.entries['id-token'] === 'write' && block.entries.contents === 'write') {
+      findings.push(
+        makeFinding({
+          id: 'GHA-PERMISSIONS-OVERBROAD',
+          gate: 'IaC-Reproducible',
+          severity: 'high',
+          source: 'builtin:actions',
+          file: relPath,
+          line: block.line,
+          message: 'GitHub Actions permissions combine id-token: write with contents: write — separate OIDC publish from repo write jobs',
+        })
+      );
+    }
+  }
+
+  return findings;
+}
+
+function auditGitHubActions(targetRoot, files) {
+  const workflowFiles = files.filter((f) => WORKFLOW_FILE_RE.test(f));
+  const findings = [];
+  for (const relPath of workflowFiles) {
+    const content = readContainedFileSync(targetRoot, relPath);
+    findings.push(...auditGitHubActionsContent(relPath, content));
+  }
+  return { scanned: workflowFiles.length, findings };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Built-in Enclave, IAM, FinOps, :latest & Safe-Weights Auditor
+// ---------------------------------------------------------------------------
+
+function loadInfrasmithProjectConfig(targetRoot) {
+  const cfgPath = path.join(targetRoot, '.infrasmith.json');
+  const { exists, data } = readJsonObjectSafeSync(cfgPath, { maxBytes: MAX_SCAN_FILE_BYTES });
+  return exists ? data : null;
+}
+
+function auditEnclaveAndPolicies(targetRoot, files, opts = {}) {
+  const findings = [];
+  const projectCfg = opts.projectCfg || null;
+  const enclavePosture =
+    normalizeEnclavePosture(opts.enclavePosture) ||
+    normalizeEnclavePosture(projectCfg && projectCfg.enclavePosture) ||
+    'commercial';
+  const allowedTargets = Array.isArray(projectCfg && projectCfg.allowedDeployTargets)
+    ? projectCfg.allowedDeployTargets
+    : [];
+  const ceilings = (projectCfg && projectCfg.domaincraftCeilings) || DEFAULT_DOMAINCRAFT_CEILINGS;
+
+  // Validate .infrasmith.json deploy targets under regulated enclave posture.
+  if (projectCfg && enclavePosture !== 'commercial') {
+    for (const target of allowedTargets) {
+      const verdict = validateDeployTargetForEnclave(target, enclavePosture, allowedTargets);
+      if (!verdict.allowed) {
+        findings.push(
+          makeFinding({
+            id: 'ENCLAVE-TARGET-BLOCKED',
+            gate: 'Enclave',
+            severity: 'critical',
+            source: 'builtin:enclave',
+            file: '.infrasmith.json',
+            message: verdict.reason,
+          })
+        );
+      }
+    }
+  }
+
+  const scannable = files.filter(isPolicyScannableFile);
+  for (const relPath of scannable) {
+    // Flag unsafe weight files directly by extension without reading binary contents.
+    if (UNSAFE_WEIGHT_EXT_RE.test(relPath)) {
+      const weightMsg = findUnsafeWeightFormat('', relPath);
+      if (weightMsg) {
+        findings.push(
+          makeFinding({
+            id: 'UNSAFE-WEIGHT-FORMAT',
+            gate: 'IaC-Reproducible',
+            severity: 'critical',
+            source: 'builtin:enclave',
+            file: relPath,
+            message: weightMsg,
+          })
+        );
+      }
+      continue;
+    }
+
+    let content;
+    try {
+      content = readContainedFileSync(targetRoot, relPath);
+    } catch (err) {
+      if (err && /exceeds maxBytes/i.test(err.message)) {
+        continue;
+      }
+      throw err;
+    }
+
+    const iamHit = findIamWildcard(content);
+    if (iamHit) {
+      findings.push(
+        makeFinding({
+          id: 'IAM-WILDCARD',
+          gate: 'IaC-Reproducible',
+          severity: 'critical',
+          source: 'builtin:enclave',
+          file: relPath,
+          line: findLineNumber(content, /\*|AdministratorAccess/i),
+          message: iamHit,
+        })
+      );
+    }
+
+    const finopsHit = findUnboundedFinOps(content);
+    if (finopsHit) {
+      const isLatest = /:latest/i.test(finopsHit);
+      findings.push(
+        makeFinding({
+          id: isLatest ? 'CONTAINER-LATEST-TAG' : 'FINOPS-UNBOUNDED-SCALING',
+          gate: isLatest ? 'IaC-Reproducible' : 'FinOps-Capped',
+          severity: 'high',
+          source: 'builtin:enclave',
+          file: relPath,
+          line: findLineNumber(content, isLatest ? /:latest/i : /HorizontalPodAutoscaler|aws_autoscaling_group/i),
+          message: finopsHit,
+        })
+      );
+    }
+
+    const weightHit = findUnsafeWeightFormat(content, relPath);
+    if (weightHit) {
+      findings.push(
+        makeFinding({
+          id: 'UNSAFE-WEIGHT-FORMAT',
+          gate: 'IaC-Reproducible',
+          severity: 'critical',
+          source: 'builtin:enclave',
+          file: relPath,
+          line: findLineNumber(content, /\.(?:pkl|pickle|joblib|pt|pth|ckpt)|pickle\.load|joblib\.load|torch\.load/i),
+          message: weightHit,
+        })
+      );
+    }
+
+    const dcFinopsHit = findDomainCraftFinOpsViolation(content, relPath, ceilings);
+    if (dcFinopsHit) {
+      findings.push(
+        makeFinding({
+          id: 'DOMAINCRAFT-FINOPS-CAP',
+          gate: 'FinOps-Capped',
+          severity: 'high',
+          source: 'builtin:enclave',
+          file: relPath,
+          message: dcFinopsHit,
+        })
+      );
+    }
+
+    const sovHit = findSovereignChainViolation(content, enclavePosture);
+    if (sovHit) {
+      findings.push(
+        makeFinding({
+          id: 'SOVEREIGN-CHAIN-VIOLATION',
+          gate: 'Enclave',
+          severity: 'critical',
+          source: 'builtin:enclave',
+          file: relPath,
+          message: sovHit,
+        })
+      );
+    }
+
+    if (enclavePosture !== 'commercial') {
+      const targets = extractDeployTargets(content);
+      for (const target of targets) {
+        const verdict = validateDeployTargetForEnclave(target, enclavePosture, allowedTargets);
+        if (!verdict.allowed) {
+          findings.push(
+            makeFinding({
+              id: 'ENCLAVE-TARGET-BLOCKED',
+              gate: 'Enclave',
+              severity: 'critical',
+              source: 'builtin:enclave',
+              file: relPath,
+              line: findLineNumber(content, new RegExp(target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')),
+              message: verdict.reason,
+            })
+          );
+        }
+      }
+    }
+  }
+
+  return { scanned: scannable.length, enclavePosture, findings };
+}
+
+// ---------------------------------------------------------------------------
+// 3. Built-in Worktree Isolation & Terraform Remote State Lock Auditor
+// ---------------------------------------------------------------------------
+
+const HARDCODED_PORT_MAPPING_RE =
+  /^-\s*["']?(?:(?:127\.0\.0\.1|0\.0\.0\.0|localhost):)?(\d{2,5}):(\d{2,5})(?:\/(?:tcp|udp))?["']?$/i;
+const SHARED_DB_OR_TMP_VOLUME_RE =
+  /^-\s*["']?([^"':]+):([^"':]+)(?::[^"']+)?["']?$/;
+
+function auditComposeWorktreeIsolation(relPath, content) {
+  const findings = [];
+  const lines = String(content || '').split(/\r?\n/);
+
+  let inPortsBlock = false;
+  let portsIndent = -1;
+  let inVolumesBlock = false;
+  let volumesIndent = -1;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const lineNum = i + 1;
+    const rawLine = lines[i];
+    const withoutComment = rawLine.replace(/(^|\s)#.*$/, '');
+    const trimmed = withoutComment.trim();
+    if (!trimmed) continue;
+
+    const indent = rawLine.length - rawLine.trimStart().length;
+
+    if (inPortsBlock && indent <= portsIndent && !trimmed.startsWith('-')) {
+      inPortsBlock = false;
+    }
+    if (inVolumesBlock && indent <= volumesIndent && !trimmed.startsWith('-')) {
+      inVolumesBlock = false;
+    }
+
+    if (/^ports\s*:\s*$/i.test(trimmed)) {
+      inPortsBlock = true;
+      portsIndent = indent;
+      continue;
+    }
+    if (/^volumes\s*:\s*$/i.test(trimmed)) {
+      inVolumesBlock = true;
+      volumesIndent = indent;
+      continue;
+    }
+
+    if (inPortsBlock) {
+      if (trimmed.includes('CREW_PORT_BASE')) continue;
+      const pm = HARDCODED_PORT_MAPPING_RE.exec(trimmed);
+      if (pm) {
+        const hostPort = pm[1];
+        const containerPort = pm[2];
+        findings.push(
+          makeFinding({
+            id: 'WORKTREE-HARDCODED-PORT',
+            gate: 'IaC-Reproducible',
+            severity: 'medium',
+            source: 'builtin:worktree',
+            file: relPath,
+            line: lineNum,
+            message: `Hardcoded host port mapping "${hostPort}:${containerPort}" lacks CREW_PORT_BASE parameterization (breaks parallel worktree isolation)`,
+          })
+        );
+      }
+      continue;
+    }
+
+    if (inVolumesBlock) {
+      if (trimmed.includes('CREW_DB_PATH') || trimmed.includes('CREW_TMP_DIR')) continue;
+      const vm = SHARED_DB_OR_TMP_VOLUME_RE.exec(trimmed);
+      if (vm) {
+        const hostSrc = vm[1].trim();
+        const containerDst = vm[2].trim();
+        const looksSharedDb =
+          /(?:postgres|pgdata|mysql|mariadb|mongo|redis|sqlite|\/var\/lib\/(?:postgresql|mysql|redis|mongodb)|\/data\/db)/i.test(
+            `${hostSrc}:${containerDst}`
+          );
+        const looksSharedTmp = /(?:^|\/)tmp(?:\/|$)/i.test(hostSrc) || /(?:^|\/)tmp(?:\/|$)/i.test(containerDst);
+        if (looksSharedDb || looksSharedTmp) {
+          const neededVar = looksSharedDb ? 'CREW_DB_PATH' : 'CREW_TMP_DIR';
+          findings.push(
+            makeFinding({
+              id: 'WORKTREE-SHARED-VOLUME',
+              gate: 'IaC-Reproducible',
+              severity: 'medium',
+              source: 'builtin:worktree',
+              file: relPath,
+              line: lineNum,
+              message: `Shared DB/tmp volume mount "${hostSrc}:${containerDst}" lacks ${neededVar} parameterization (breaks parallel worktree isolation)`,
+            })
+          );
+        }
+      }
+    }
+  }
+
+  return findings;
+}
+
+function auditTerraformBackendLocking(relPath, content) {
+  const findings = [];
+  const s = String(content || '');
+
+  // HCL backend "<type>" { ... }
+  const hclRe = /\bbackend\s+"([a-z0-9_-]+)"\s*\{/gi;
+  let match;
+  while ((match = hclRe.exec(s)) !== null) {
+    const backendType = match[1].toLowerCase();
+    const startIdx = match.index;
+    const lineNum = s.slice(0, startIdx).split(/\r?\n/).length;
+
+    // Extract balanced brace body (bounded)
+    let depth = 1;
+    let cursor = startIdx + match[0].length;
+    const limit = Math.min(s.length, cursor + 8192);
+    while (cursor < limit && depth > 0) {
+      if (s[cursor] === '{') depth += 1;
+      else if (s[cursor] === '}') depth -= 1;
+      cursor += 1;
+    }
+    const body = s.slice(startIdx + match[0].length, Math.max(startIdx + match[0].length, cursor - 1));
+
+    if (backendType === 'local') {
+      findings.push(
+        makeFinding({
+          id: 'TF-LOCAL-BACKEND',
+          gate: 'IaC-Reproducible',
+          severity: 'high',
+          source: 'builtin:state',
+          file: relPath,
+          line: lineNum,
+          message: 'Terraform uses backend "local" — configure a remote backend with state locking',
+        })
+      );
+    } else if (backendType === 's3') {
+      const hasDynamo = /\bdynamodb_table\s*=\s*"[^"]+"/i.test(body);
+      const hasLockfile = /\buse_lockfile\s*=\s*true\b/i.test(body);
+      if (!hasDynamo && !hasLockfile) {
+        findings.push(
+          makeFinding({
+            id: 'TF-STATE-LOCK-MISSING',
+            gate: 'IaC-Reproducible',
+            severity: 'high',
+            source: 'builtin:state',
+            file: relPath,
+            line: lineNum,
+            message: 'Terraform S3 backend is missing state locking (configure use_lockfile = true or dynamodb_table)',
+          })
+        );
+      }
+    } else if (backendType === 'http') {
+      const hasLockAddr = /\block_address\s*=\s*"[^"]+"/i.test(body);
+      if (!hasLockAddr) {
+        findings.push(
+          makeFinding({
+            id: 'TF-STATE-LOCK-MISSING',
+            gate: 'IaC-Reproducible',
+            severity: 'high',
+            source: 'builtin:state',
+            file: relPath,
+            line: lineNum,
+            message: 'Terraform HTTP backend is missing lock_address state locking configuration',
+          })
+        );
+      }
+    } else if (/\block\s*=\s*false\b/i.test(body)) {
+      findings.push(
+        makeFinding({
+          id: 'TF-STATE-LOCK-DISABLED',
+          gate: 'IaC-Reproducible',
+          severity: 'high',
+          source: 'builtin:state',
+          file: relPath,
+          line: lineNum,
+          message: `Terraform backend "${backendType}" explicitly disables state locking (lock = false)`,
+        })
+      );
+    }
+  }
+
+  return findings;
+}
+
+function auditWorktreeAndState(targetRoot, files, { runWorktree = true, runState = true } = {}) {
+  const findings = [];
+  let scanned = 0;
+
+  if (runWorktree) {
+    const composeFiles = files.filter((f) => {
+      const base = path.posix.basename(f);
+      return COMPOSE_BASE_RE.test(base) || /(?:^|\/)(?:dev-harness|local-dev)[^/]*\.ya?ml$/i.test(f);
+    });
+    for (const relPath of composeFiles) {
+      scanned += 1;
+      const content = readContainedFileSync(targetRoot, relPath);
+      findings.push(...auditComposeWorktreeIsolation(relPath, content));
+    }
+  }
+
+  if (runState) {
+    for (const relPath of files) {
+      if (TFSTATE_FILE_RE.test(relPath)) {
+        scanned += 1;
+        findings.push(
+          makeFinding({
+            id: 'TF-COMMITTED-STATE',
+            gate: 'IaC-Reproducible',
+            severity: 'critical',
+            source: 'builtin:state',
+            file: relPath,
+            message: `Committed Terraform state file "${relPath}" detected — move state to a locked remote backend and remove from VCS`,
+          })
+        );
+      } else if (TF_FILE_RE.test(relPath)) {
+        scanned += 1;
+        const content = readContainedFileSync(targetRoot, relPath);
+        findings.push(...auditTerraformBackendLocking(relPath, content));
+      }
+    }
+  }
+
+  return { scanned, findings };
+}
+
+// ---------------------------------------------------------------------------
+// 4. External Read-Only CLI Tool Wrappers (7 Core Tools)
+// ---------------------------------------------------------------------------
+
+function safeJsonParse(text) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function parseOpenTofuDiagnostics(parsed, tfRelDir) {
+  const findings = [];
+  if (!parsed || !Array.isArray(parsed.diagnostics)) return findings;
+  for (const diag of parsed.diagnostics) {
+    const sev = diag.severity === 'error' ? 'high' : 'medium';
+    const relFile = diag.range && diag.range.filename ? toPosixRel(path.posix.join(tfRelDir, diag.range.filename)) : tfRelDir;
+    const line = diag.range && diag.range.start && Number.isInteger(diag.range.start.line) ? diag.range.start.line : null;
+    findings.push(
+      makeFinding({
+        id: 'TOFU-VALIDATE',
+        gate: 'IaC-Reproducible',
+        severity: sev,
+        source: 'tool:opentofu',
+        file: relFile || '.',
+        line,
+        message: `${diag.summary || 'OpenTofu validation diagnostic'}${diag.detail ? `: ${diag.detail}` : ''}`,
+      })
+    );
+  }
+  return findings;
+}
+
+function parseInfracostBreakdown(parsed, finopsCapUsd) {
+  const findings = [];
+  if (!parsed || typeof parsed !== 'object') return findings;
+  const monthly = Number(parsed.totalMonthlyCost);
+  if (Number.isFinite(monthly) && Number.isFinite(finopsCapUsd) && monthly > finopsCapUsd) {
+    findings.push(
+      makeFinding({
+        id: 'INFRACOST-CAP-EXCEEDED',
+        gate: 'FinOps-Capped',
+        severity: 'high',
+        source: 'tool:infracost',
+        file: '.',
+        message: `Estimated monthly cloud spend ($${monthly.toFixed(2)}) exceeds FinOps cap ($${finopsCapUsd.toFixed(2)})`,
+      })
+    );
+  }
+  return findings;
+}
+
+function parseTflintOutput(parsed, tfRelDir) {
+  const findings = [];
+  if (!parsed || !Array.isArray(parsed.issues)) return findings;
+  for (const issue of parsed.issues) {
+    const relFile = issue.range && issue.range.filename ? toPosixRel(path.posix.join(tfRelDir, issue.range.filename)) : tfRelDir;
+    const line = issue.range && issue.range.start && Number.isInteger(issue.range.start.line) ? issue.range.start.line : null;
+    findings.push(
+      makeFinding({
+        id: `TFLINT-${(issue.rule && issue.rule.name) || 'ISSUE'}`.toUpperCase(),
+        gate: 'IaC-Reproducible',
+        severity: issue.rule && issue.rule.severity ? issue.rule.severity : 'medium',
+        source: 'tool:tflint',
+        file: relFile || '.',
+        line,
+        message: issue.message || 'tflint issue detected',
+      })
+    );
+  }
+  return findings;
+}
+
+function parseTrivyConfigOutput(parsed) {
+  const findings = [];
+  if (!parsed || !Array.isArray(parsed.Results)) return findings;
+  for (const res of parsed.Results) {
+    const targetFile = toPosixRel(res.Target || '.');
+    const misconfigs = Array.isArray(res.Misconfigurations) ? res.Misconfigurations : [];
+    for (const m of misconfigs) {
+      if (m.Status && String(m.Status).toUpperCase() === 'PASS') continue;
+      findings.push(
+        makeFinding({
+          id: m.AVDID || m.ID || 'TRIVY-MISCONFIG',
+          gate: 'IaC-Reproducible',
+          severity: m.Severity || 'medium',
+          source: 'tool:trivy',
+          file: targetFile,
+          line: m.CauseMetadata && Number.isInteger(m.CauseMetadata.StartLine) ? m.CauseMetadata.StartLine : null,
+          message: m.Title || m.Message || 'Trivy misconfiguration detected',
+        })
+      );
+    }
+  }
+  return findings;
+}
+
+function parseConftestOutput(parsed) {
+  const findings = [];
+  if (!Array.isArray(parsed)) return findings;
+  for (const entry of parsed) {
+    const file = toPosixRel(entry.filename || '.');
+    const failures = Array.isArray(entry.failures) ? entry.failures : [];
+    for (const f of failures) {
+      findings.push(
+        makeFinding({
+          id: 'CONFTEST-DENY',
+          gate: 'IaC-Reproducible',
+          severity: 'high',
+          source: 'tool:conftest',
+          file,
+          message: (f && f.msg) || 'Conftest policy violation',
+        })
+      );
+    }
+    const warnings = Array.isArray(entry.warnings) ? entry.warnings : [];
+    for (const w of warnings) {
+      findings.push(
+        makeFinding({
+          id: 'CONFTEST-WARN',
+          gate: 'IaC-Reproducible',
+          severity: 'medium',
+          source: 'tool:conftest',
+          file,
+          message: (w && w.msg) || 'Conftest policy warning',
+        })
+      );
+    }
+  }
+  return findings;
+}
+
+function parseHadolintOutput(parsed) {
+  const findings = [];
+  if (!Array.isArray(parsed)) return findings;
+  for (const item of parsed) {
+    findings.push(
+      makeFinding({
+        id: item.code || 'HADOLINT',
+        gate: 'IaC-Reproducible',
+        severity: item.level || 'medium',
+        source: 'tool:hadolint',
+        file: toPosixRel(item.file || 'Dockerfile'),
+        line: Number.isInteger(item.line) ? item.line : null,
+        message: item.message || 'Hadolint Dockerfile finding',
+      })
+    );
+  }
+  return findings;
+}
+
+function parseActionlintOutput(parsed) {
+  const findings = [];
+  if (!Array.isArray(parsed)) return findings;
+  for (const item of parsed) {
+    findings.push(
+      makeFinding({
+        id: `ACTIONLINT-${String(item.kind || 'LINT').toUpperCase()}`,
+        gate: 'IaC-Reproducible',
+        severity: 'high',
+        source: 'tool:actionlint',
+        file: toPosixRel(item.filepath || '.github/workflows'),
+        line: Number.isInteger(item.line) ? item.line : null,
+        message: item.message || 'actionlint workflow issue',
+      })
+    );
+  }
+  return findings;
+}
+
+function runCoreToolsAudit(targetRoot, files, opts = {}) {
+  const env = scrubChildEnv(opts.env || process.env);
+  const enclavePosture = opts.enclavePosture || 'commercial';
+  const isRegulated = enclavePosture !== 'commercial';
+  const runnerOpts = {
+    cwd: targetRoot,
+    env,
+    enclave: isRegulated ? enclavePosture : false,
+    preferFoundry: Boolean(opts.preferFoundry),
+    timeoutMs: opts.timeoutMs,
+    spawnSync: opts.spawnSync,
+    platform: opts.platform,
+  };
+  const projectCfg = opts.projectCfg || {};
+  const finopsCapUsd = Number.isFinite(Number(projectCfg.finopsCapUsd)) ? Number(projectCfg.finopsCapUsd) : 250;
+
+  const selectedTools = opts.selectedTools || new Set(CORE_AUDIT_TOOLS);
+  const tfFiles = files.filter((f) => /\.tf$/i.test(f));
+  const tfRelDirs = Array.from(new Set(tfFiles.map((f) => path.posix.dirname(f))));
+  const dockerfiles = files.filter((f) => DOCKERFILE_BASE_RE.test(path.posix.basename(f)));
+  const composeFiles = files.filter((f) => COMPOSE_BASE_RE.test(path.posix.basename(f)));
+  const workflows = files.filter((f) => WORKFLOW_FILE_RE.test(f));
+  const hasPolicyDir = fs.existsSync(path.join(targetRoot, 'policy'))
+    ? 'policy'
+    : fs.existsSync(path.join(targetRoot, 'policies'))
+      ? 'policies'
+      : null;
+  const manifestFiles = files.filter(
+    (f) =>
+      /\.(?:ya?ml|tf|tf\.json|bicep)$/i.test(f) &&
+      !WORKFLOW_FILE_RE.test(f) &&
+      !NON_IAC_ROOT_FILES.has(f.toLowerCase()) &&
+      !NON_IAC_PREFIXES.some((p) => f.toLowerCase().startsWith(p)) &&
+      !f.startsWith('.crew/') &&
+      !f.startsWith('.agents/') &&
+      !f.startsWith('.claude/') &&
+      !f.startsWith('.grok/')
+  );
+
+  const toolStatus = {};
+  const rawOutputs = {};
+  const findings = [];
+
+  // Probe availability upfront so missing tools always report `status: "not-installed"` cleanly.
+  const availability = probeToolAvailability(env, {
+    platform: opts.platform,
+    checkVersion: false,
+  });
+
+  const recordTool = (toolId, status, extra = {}) => {
+    toolStatus[toolId] = { status, ...extra };
+  };
+
+  for (const toolId of CORE_AUDIT_TOOLS) {
+    if (!selectedTools.has(toolId)) continue;
+
+    const avail = availability.tools[toolId];
+    if (!avail || !avail.installed) {
+      // Allow explicit mock spawnSync + binaryPath overrides in tests; otherwise report not-installed.
+      if (!(opts.binaryPaths && opts.binaryPaths[toolId])) {
+        recordTool(toolId, 'not-installed');
+        continue;
+      }
+    }
+
+    const perToolOpts = {
+      ...runnerOpts,
+      binaryPath: opts.binaryPaths && opts.binaryPaths[toolId] ? opts.binaryPaths[toolId] : undefined,
+    };
+
+    if (toolId === 'opentofu') {
+      if (tfRelDirs.length === 0) {
+        recordTool(toolId, 'skipped', { reason: 'no .tf files' });
+        continue;
+      }
+      const tfDir = tfRelDirs[0];
+      const args = tfDir === '.' ? ['validate', '-json'] : [`-chdir=${tfDir}`, 'validate', '-json'];
+      const res = runToolReadOnly('opentofu', args, perToolOpts);
+      rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
+      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
+        recordTool(toolId, res.status);
+      } else {
+        const parsed = safeJsonParse(res.stdout);
+        const toolFindings = parseOpenTofuDiagnostics(parsed, tfDir === '.' ? '' : tfDir);
+        findings.push(...toolFindings);
+        recordTool(toolId, res.ok ? 'ok' : 'findings', { exitCode: res.exitCode, findings: toolFindings.length });
+      }
+    } else if (toolId === 'infracost') {
+      if (isRegulated && !INFRA_TOOL_CATALOG.infracost.enclaveSafe) {
+        recordTool(toolId, 'skipped-enclave', { reason: `enclave=${enclavePosture}` });
+        continue;
+      }
+      if (tfRelDirs.length === 0) {
+        recordTool(toolId, 'skipped', { reason: 'no .tf files' });
+        continue;
+      }
+      const tfDir = tfRelDirs[0];
+      const res = runToolReadOnly('infracost', ['breakdown', '--path', tfDir, '--format', 'json'], perToolOpts);
+      rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
+      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
+        recordTool(toolId, res.status);
+      } else {
+        const parsed = safeJsonParse(res.stdout);
+        const toolFindings = parseInfracostBreakdown(parsed, finopsCapUsd);
+        findings.push(...toolFindings);
+        recordTool(toolId, res.ok ? 'ok' : 'nonzero', { exitCode: res.exitCode, findings: toolFindings.length });
+      }
+    } else if (toolId === 'tflint') {
+      if (tfRelDirs.length === 0) {
+        recordTool(toolId, 'skipped', { reason: 'no .tf files' });
+        continue;
+      }
+      const tfDir = tfRelDirs[0];
+      const args = tfDir === '.' ? ['--format', 'json'] : ['--chdir', tfDir, '--format', 'json'];
+      const res = runToolReadOnly('tflint', args, perToolOpts);
+      rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
+      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
+        recordTool(toolId, res.status);
+      } else {
+        const parsed = safeJsonParse(res.stdout);
+        const toolFindings = parseTflintOutput(parsed, tfDir === '.' ? '' : tfDir);
+        findings.push(...toolFindings);
+        recordTool(toolId, res.ok ? 'ok' : 'findings', { exitCode: res.exitCode, findings: toolFindings.length });
+      }
+    } else if (toolId === 'trivy') {
+      if (tfFiles.length === 0 && dockerfiles.length === 0 && composeFiles.length === 0 && manifestFiles.length === 0) {
+        recordTool(toolId, 'skipped', { reason: 'no IaC/container files' });
+        continue;
+      }
+      const res = runToolReadOnly(
+        'trivy',
+        ['config', '--format', 'json', '--skip-dirs', '.git,node_modules,.local', '.'],
+        perToolOpts
+      );
+      rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
+      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
+        recordTool(toolId, res.status);
+      } else {
+        const parsed = safeJsonParse(res.stdout);
+        const toolFindings = parseTrivyConfigOutput(parsed);
+        findings.push(...toolFindings);
+        recordTool(toolId, res.ok ? 'ok' : 'findings', { exitCode: res.exitCode, findings: toolFindings.length });
+      }
+    } else if (toolId === 'conftest') {
+      if (!hasPolicyDir || manifestFiles.length === 0) {
+        recordTool(toolId, 'skipped', { reason: 'no policy/ dir or manifests' });
+        continue;
+      }
+      const res = runToolReadOnly(
+        'conftest',
+        ['test', '--output', 'json', '--policy', hasPolicyDir, ...manifestFiles.slice(0, 32)],
+        perToolOpts
+      );
+      rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
+      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
+        recordTool(toolId, res.status);
+      } else {
+        const parsed = safeJsonParse(res.stdout);
+        const toolFindings = parseConftestOutput(parsed);
+        findings.push(...toolFindings);
+        recordTool(toolId, res.ok ? 'ok' : 'findings', { exitCode: res.exitCode, findings: toolFindings.length });
+      }
+    } else if (toolId === 'hadolint') {
+      if (dockerfiles.length === 0) {
+        recordTool(toolId, 'skipped', { reason: 'no Dockerfiles' });
+        continue;
+      }
+      const res = runToolReadOnly('hadolint', ['-f', 'json', ...dockerfiles.slice(0, 16)], perToolOpts);
+      rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
+      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
+        recordTool(toolId, res.status);
+      } else {
+        const parsed = safeJsonParse(res.stdout);
+        const toolFindings = parseHadolintOutput(parsed);
+        findings.push(...toolFindings);
+        recordTool(toolId, res.ok ? 'ok' : 'findings', { exitCode: res.exitCode, findings: toolFindings.length });
+      }
+    } else if (toolId === 'actionlint') {
+      if (workflows.length === 0) {
+        recordTool(toolId, 'skipped', { reason: 'no workflow files' });
+        continue;
+      }
+      const res = runToolReadOnly('actionlint', ['-format', '{{json .}}', ...workflows.slice(0, 16)], perToolOpts);
+      rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
+      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
+        recordTool(toolId, res.status);
+      } else {
+        const parsed = safeJsonParse(res.stdout);
+        const toolFindings = parseActionlintOutput(parsed);
+        findings.push(...toolFindings);
+        recordTool(toolId, res.ok ? 'ok' : 'findings', { exitCode: res.exitCode, findings: toolFindings.length });
+      }
+    }
+  }
+
+  return { toolStatus, rawOutputs, findings };
+}
+
+// ---------------------------------------------------------------------------
+// 5. Summary Compaction (<= 8 KiB) & Atomic Raw Report Spill
+// ---------------------------------------------------------------------------
+
+function computeCounts(findings) {
+  const counts = { total: findings.length, critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+  for (const f of findings) {
+    const sev = normalizeSeverity(f.severity);
+    counts[sev] += 1;
+  }
+  return counts;
+}
+
+function computeGateVerdicts(findings) {
+  const gates = ['IaC-Reproducible', 'Observable-or-Rollback', 'FinOps-Capped', 'Enclave'];
+  const verdicts = {};
+  for (const gate of gates) {
+    const gateFindings = findings.filter((f) => f.gate === gate);
+    if (gateFindings.some((f) => f.severity === 'critical' || f.severity === 'high')) {
+      verdicts[gate] = 'fail';
+    } else if (gateFindings.some((f) => f.severity === 'medium' || f.severity === 'low')) {
+      verdicts[gate] = 'warn';
+    } else {
+      verdicts[gate] = 'pass';
+    }
+  }
+  return verdicts;
+}
+
+function sortFindings(findings) {
+  return [...findings].sort((a, b) => {
+    const ra = SEVERITY_RANK[a.severity] ?? 4;
+    const rb = SEVERITY_RANK[b.severity] ?? 4;
+    if (ra !== rb) return ra - rb;
+    if (a.file !== b.file) return a.file.localeCompare(b.file);
+    if (a.id !== b.id) return a.id.localeCompare(b.id);
+    return (a.line || 0) - (b.line || 0);
+  });
+}
+
+function scrubRawOutputs(rawOutputs) {
+  const scrubbed = {};
+  for (const [toolId, data] of Object.entries(rawOutputs || {})) {
+    scrubbed[toolId] = {
+      status: data.status,
+      exitCode: data.exitCode,
+      stdout: scrubString(data.stdout, 131072),
+      stderr: scrubString(data.stderr, 32768),
+    };
+  }
+  return scrubbed;
+}
+
+function writeRawReportAtomic(targetRoot, outDir, reportData) {
+  let artifactAbsPath;
+  let artifactDisplayPath;
+
+  if (outDir) {
+    const resolvedOut = path.resolve(outDir);
+    assertNotSymlinkIfExists(resolvedOut, 'out directory');
+    artifactAbsPath = path.join(resolvedOut, 'raw-report.json');
+    const relFromCwd = path.relative(process.cwd(), artifactAbsPath);
+    artifactDisplayPath =
+      relFromCwd && !relFromCwd.startsWith('..') && !path.isAbsolute(relFromCwd)
+        ? toPosixRel(relFromCwd)
+        : artifactAbsPath;
+  } else {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const rand = crypto.randomBytes(4).toString('hex');
+    const runId = `${stamp}-${rand}`;
+    const relArtifact = `.local/infra-audit/${runId}/raw-report.json`;
+    assertNoSymlinkSegments(targetRoot, '.local', 'local artifact directory');
+    artifactAbsPath = path.join(targetRoot, relArtifact);
+    artifactDisplayPath = relArtifact;
+  }
+
+  writeFileAtomicSync(artifactAbsPath, `${JSON.stringify(reportData, null, 2)}\n`, { mode: 0o600 });
+  return { artifactAbsPath, artifactDisplayPath };
+}
+
+function buildCompactSummary({
+  targetLabel,
+  enclavePosture,
+  findings,
+  toolStatus,
+  rawOutputs,
+  targetRoot,
+  outDir,
+  maxBytes,
+}) {
+  const budget = clampSummaryBytes(maxBytes);
+  const sorted = sortFindings(findings);
+  const counts = computeCounts(sorted);
+  const gateVerdicts = computeGateVerdicts(sorted);
+
+  const summary = {
+    schemaVersion: SCHEMA_VERSION,
+    target: targetLabel,
+    enclavePosture,
+    gateVerdicts,
+    counts,
+    topFindings: sorted.slice(0, MAX_TOP_FINDINGS),
+    toolStatus,
+    artifactPath: null,
+    truncated: sorted.length > MAX_TOP_FINDINGS,
+  };
+
+  let serialized = JSON.stringify(summary);
+  const exceededBudget = Buffer.byteLength(serialized, 'utf8') > budget;
+  const needsSpill = Boolean(outDir) || summary.truncated || exceededBudget;
+
+  if (needsSpill) {
+    const fullReport = {
+      schemaVersion: SCHEMA_VERSION,
+      generatedAt: new Date().toISOString(),
+      target: targetLabel,
+      enclavePosture,
+      gateVerdicts,
+      counts,
+      findings: sorted,
+      toolStatus,
+      rawToolOutputs: scrubRawOutputs(rawOutputs),
+    };
+    const { artifactDisplayPath } = writeRawReportAtomic(targetRoot, outDir, fullReport);
+    summary.artifactPath = artifactDisplayPath;
+    if (exceededBudget) summary.truncated = true;
+    serialized = JSON.stringify(summary);
+  }
+
+  // Iteratively trim topFindings until the serialized JSON fits strictly within `budget`.
+  while (Buffer.byteLength(serialized, 'utf8') > budget && summary.topFindings.length > 0) {
+    summary.truncated = true;
+    const nextLen = Math.max(0, Math.floor(summary.topFindings.length * 0.75) - 1);
+    summary.topFindings = summary.topFindings.slice(0, nextLen);
+    serialized = JSON.stringify(summary);
+  }
+
+  // Final fallback: compact toolStatus to simple status strings if still over budget.
+  if (Buffer.byteLength(serialized, 'utf8') > budget) {
+    summary.truncated = true;
+    const compactTools = {};
+    for (const [k, v] of Object.entries(summary.toolStatus || {})) {
+      compactTools[k] = typeof v === 'string' ? v : v.status || 'unknown';
+    }
+    summary.toolStatus = compactTools;
+    serialized = JSON.stringify(summary);
+  }
+
+  return summary;
+}
+
+// ---------------------------------------------------------------------------
+// 6. Programmatic Entrypoints: runDoctor & runInfraAudit
+// ---------------------------------------------------------------------------
+
+function runDoctor(opts = {}) {
+  const env = scrubChildEnv(opts.env || process.env);
+  const probe = probeToolAvailability(env, {
+    platform: opts.platform,
+    checkVersion: Boolean(opts.checkVersion),
+    spawnSync: opts.spawnSync,
+  });
+
+  const tools = {};
+  let installedCount = 0;
+  const entries = Object.values(probe.tools);
+  for (const t of entries) {
+    if (t.installed) installedCount += 1;
+    tools[t.id] = {
+      category: t.category,
+      installed: t.installed,
+      status: t.status,
+      binary: t.binary,
+      enclaveSafe: t.enclaveSafe,
+      ...(t.version ? { version: scrubString(t.version, 80) } : {}),
+    };
+  }
+
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    mode: 'doctor',
+    foundryAvailable: probe.foundryAvailable,
+    installedCount,
+    totalCount: entries.length,
+    tools,
+  };
+}
+
+function runInfraAudit(opts = {}) {
+  const rawTarget = opts.target || '.';
+  const targetRoot = path.resolve(rawTarget);
+  const checks = parseChecks(opts.checks);
+  const maxBytes = clampSummaryBytes(opts.maxBytes);
+
+  const { files } = collectTargetFiles(targetRoot);
+  const projectCfg = loadInfrasmithProjectConfig(targetRoot);
+  const enclavePosture =
+    normalizeEnclavePosture(opts.enclavePosture || opts.enclave) ||
+    normalizeEnclavePosture(projectCfg && projectCfg.enclavePosture) ||
+    'commercial';
+
+  const allFindings = [];
+  let toolStatus = {};
+  let rawOutputs = {};
+
+  if (checks.has('actions')) {
+    const res = auditGitHubActions(targetRoot, files);
+    allFindings.push(...res.findings);
+  }
+
+  if (checks.has('enclave')) {
+    const res = auditEnclaveAndPolicies(targetRoot, files, {
+      enclavePosture,
+      projectCfg,
+    });
+    allFindings.push(...res.findings);
+  }
+
+  if (checks.has('worktree') || checks.has('state')) {
+    const res = auditWorktreeAndState(targetRoot, files, {
+      runWorktree: checks.has('worktree'),
+      runState: checks.has('state'),
+    });
+    allFindings.push(...res.findings);
+  }
+
+  const explicitTools = CORE_AUDIT_TOOLS.filter((t) => checks.has(t));
+  if (checks.has('tools') || explicitTools.length > 0) {
+    const selectedTools = explicitTools.length > 0 ? new Set(explicitTools) : new Set(CORE_AUDIT_TOOLS);
+    const res = runCoreToolsAudit(targetRoot, files, {
+      env: opts.env,
+      enclavePosture,
+      projectCfg,
+      preferFoundry: opts.preferFoundry,
+      timeoutMs: opts.timeoutMs,
+      spawnSync: opts.spawnSync,
+      platform: opts.platform,
+      binaryPaths: opts.binaryPaths,
+      selectedTools,
+    });
+    toolStatus = res.toolStatus;
+    rawOutputs = res.rawOutputs;
+    allFindings.push(...res.findings);
+  }
+
+  if (Array.isArray(opts.extraFindings) && opts.extraFindings.length > 0) {
+    for (const f of opts.extraFindings) {
+      allFindings.push(makeFinding(f));
+    }
+  }
+
+  // Keep target label safe (never leak absolute local OS home paths).
+  const targetLabel = path.isAbsolute(rawTarget)
+    ? path.basename(targetRoot) || '.'
+    : toPosixRel(rawTarget) || '.';
+
+  return buildCompactSummary({
+    targetLabel,
+    enclavePosture,
+    findings: allFindings,
+    toolStatus,
+    rawOutputs,
+    targetRoot,
+    outDir: opts.outDir || opts.out || null,
+    maxBytes,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 7. CLI Entrypoint
+// ---------------------------------------------------------------------------
+
+function parseCliArgs(argv) {
+  const args = Array.isArray(argv) ? argv : [];
+  const opts = {
+    target: '.',
+    checks: null,
+    enclave: null,
+    outDir: null,
+    doctor: false,
+    json: true,
+    maxBytes: MAX_SUMMARY_BYTES,
+    preferFoundry: false,
+    help: false,
+  };
+
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === '--help' || a === '-h') {
+      opts.help = true;
+    } else if (a === '--doctor') {
+      opts.doctor = true;
+    } else if (a === '--json') {
+      opts.json = true;
+    } else if (a === '--prefer-foundry') {
+      opts.preferFoundry = true;
+    } else if (a === '--target' && i + 1 < args.length) {
+      opts.target = args[++i];
+    } else if (a.startsWith('--target=')) {
+      opts.target = a.slice('--target='.length);
+    } else if (a === '--checks' && i + 1 < args.length) {
+      opts.checks = args[++i];
+    } else if (a.startsWith('--checks=')) {
+      opts.checks = a.slice('--checks='.length);
+    } else if (a === '--enclave') {
+      const next = args[i + 1];
+      if (next && !next.startsWith('-')) {
+        opts.enclave = args[++i];
+      } else {
+        opts.enclave = 'cmmc';
+      }
+    } else if (a.startsWith('--enclave=')) {
+      opts.enclave = a.slice('--enclave='.length) || 'cmmc';
+    } else if (a === '--out' && i + 1 < args.length) {
+      opts.outDir = args[++i];
+    } else if (a.startsWith('--out=')) {
+      opts.outDir = a.slice('--out='.length);
+    } else if (a === '--max-bytes' && i + 1 < args.length) {
+      opts.maxBytes = Number(args[++i]);
+    } else if (a.startsWith('--max-bytes=')) {
+      opts.maxBytes = Number(a.slice('--max-bytes='.length));
+    }
+  }
+
+  return opts;
+}
+
+function main(argv = process.argv.slice(2)) {
+  const opts = parseCliArgs(argv);
+  if (opts.help) {
+    process.stdout.write(
+      `${JSON.stringify({
+        usage: 'infrasmith-audit [--target <dir>] [--checks <csv>] [--enclave [posture]] [--out <dir>] [--doctor] [--json] [--max-bytes <n>]',
+        checks: DEFAULT_CHECKS,
+        tools: CORE_AUDIT_TOOLS,
+        maxSummaryBytes: MAX_SUMMARY_BYTES,
+      })}\n`
+    );
+    return 0;
+  }
+
+  try {
+    const result = opts.doctor ? runDoctor({ env: process.env }) : runInfraAudit(opts);
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return 0;
+  } catch (err) {
+    process.stderr.write(
+      `${JSON.stringify({
+        schemaVersion: SCHEMA_VERSION,
+        error: scrubString(err && err.message ? err.message : String(err), 300),
+      })}\n`
+    );
+    return 1;
+  }
+}
+
+if (require.main === module) {
+  process.exitCode = main();
+}
+
+module.exports = {
+  SCHEMA_VERSION,
+  MAX_SUMMARY_BYTES,
+  CORE_AUDIT_TOOLS,
+  DEFAULT_CHECKS,
+  parseCliArgs,
+  parseChecks,
+  collectTargetFiles,
+  auditGitHubActionsContent,
+  auditGitHubActions,
+  auditEnclaveAndPolicies,
+  auditComposeWorktreeIsolation,
+  auditTerraformBackendLocking,
+  auditWorktreeAndState,
+  runCoreToolsAudit,
+  buildCompactSummary,
+  runDoctor,
+  runInfraAudit,
+  main,
+};

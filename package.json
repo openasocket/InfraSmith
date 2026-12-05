@@ -10,7 +10,8 @@
   },
   "pi": "./pi-extension/index.js",
   "bin": {
-    "infrasmith-sync": "./scripts/install-all.js"
+    "infrasmith-sync": "./scripts/install-all.js",
+    "infrasmith-audit": "./engine/infra-audit.js"
   },
   "files": [
     "AGENTS.md",
@@ -32,6 +33,7 @@
     ".crew/universe-links.json",
     ".opencode/",
     "agents/",
+    "engine/",
     "hooks/",
     "lib/",
     "pi-extension/",
@@ -46,6 +48,7 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.js",
+    "audit:infra": "node engine/infra-audit.js",
     "sync": "node scripts/install-all.js",
     "install:all": "node scripts/install-all.js",
     "build:assets": "node scripts/build-assets.js"
