@@ -32,7 +32,7 @@ Read the target Terraform, OpenTofu, Pulumi, AWS CDK, Helm, Kubernetes, Docker C
    - Git worktrees isolate files—not sockets, database files, or temp directories. Every local Docker Compose stack, dev server, and integration test harness MUST read `CREW_PORT_BASE` (allocating deterministic offsets such as `CREW_PORT_BASE + 0`, `+1`, `+2`), `CREW_DB_PATH`, and `CREW_TMP_DIR` from the environment (with safe local fallbacks) rather than hardcoding shared ports (`3000`, `5432`, `6379`) or shared DB/tmp file paths.
 4. **Pinned Digests & Immutable Artifacts:**
    - Pin all Terraform/OpenTofu providers, module revisions, Helm chart versions, and container base/app images to immutable digests (`@sha256:...`) or locked release versions.
-   - Reject unpinned `:latest` container tags across Dockerfiles, Kubernetes manifests, Helm values, Compose files, and IaC modules.
+   - Reject unpinned `:latest` container tags across Dockerfiles, Kubernetes manifests, Helm values, Compose files, and IaC modules (policy-required and runtime-enforced by `hooks/guard.js` at `paranoid` level).
 5. **Remote State Locking & Secret Hygiene:**
    - Require encrypted remote state backends with lock enforcement (e.g., state lock table or lease) and zero committed `.tfstate` files.
    - Reject hard-coded credentials, private keys, or inline secret literals; require managed secret references injected at runtime.
@@ -48,7 +48,7 @@ Read the target Terraform, OpenTofu, Pulumi, AWS CDK, Helm, Kubernetes, Docker C
 ## 4. `DomainCraft` Safe Weights Only (`INV-DC-09`)
 
 1. **Allowed Memory-Safe Formats:** Permit `safetensors`, `GGUF`, `ONNX`, and JSON tree dumps (e.g., XGBoost/LightGBM JSON) for model storage, packaging, and container builds.
-2. **Blocked Executable Formats:** Hard-block `.pkl`, `.joblib`, `.pt` model artifacts, raw `pickle.load(...)`, and unguarded `torch.load(...)` calls lacking `weights_only=True`.
+2. **Blocked Executable Formats:** Hard-block `.pkl`, `.pickle`, `.joblib`, `.pt`, `.pth`, `.ckpt` model artifacts, `pickle.load(s)`, `cPickle.load(s)`, `dill.load(s)`, `cloudpickle.load(s)`, `joblib.load()`, and unguarded `torch.load(...)` calls lacking `weights_only=True`.
 
 ## 5. Single-Owner Store, Inbox Intake & Wire Handoff
 

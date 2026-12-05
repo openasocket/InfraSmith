@@ -18,9 +18,9 @@ Follow `AGENTS.md` in the repository root for every CloudOps, DevOps, IaC, deplo
 
 ## Enclave, `DomainCraft` Ceilings & Memory Boundaries
 
-- **Single-Owner Store:** Write only `.infrasmith.json` and InfraSmith's scoped `$CREW_CONFIG_DIR` Tier-1 memory buckets; never mutate sibling Crew stores, `.crew.json`, `.ai-audit/`, or `evals/golden/`.
+- **Single-Owner Store:** Write only `.infrasmith.json` and InfraSmith's scoped `$CREW_CONFIG_DIR` Tier-1 memory buckets; never mutate sibling Crew/`DomainCraft` stores (including dynamically registered stores under `$CREW_CONFIG_DIR/registry/personas/`), `.crew.json`, `.ai-audit/`, or `evals/golden/`.
 - **Regulated Enclaves & `DomainCraft`:** Enforce `CMMC` (`aws-govcloud`/`aws-us-gov-*`/`azure-gov*`/`fedramp-*`), `HIPAA` (`baa-*`/`aws-hipaa-*`/`gcp-hipaa-*`/`azure-hipaa-*`), and `FinSec` (`pci-*`/`finsec-*`/`soc2-enclave-*`) deploy locks, `DomainCraft` `domaincraftCeilings` (`maxTrainingBudgetUsd`, `maxDiskGb`, `maxConcurrentTrainJobs`, `maxToolStdoutTokens`, `requireSafeWeightsOnly`), and the Hard Compliance Compartment Wall.
-- **3-Tier Memory Inspector (`/infrasmith-memory`):** Supports `inspect`, `pin`, `edit`, `forget`, and `reset` over `$CREW_CONFIG_DIR` (`~/.config/crew`) while enforcing Memory Write Authority (blocking `<untrusted_*_data>` from mutating `preferences` or `learned-skills`).
+- **3-Tier Memory Inspector (`/infrasmith-memory`):** Supports `inspect`, `pin`, `unpin`, `edit`, `forget`, and `reset` over `$CREW_CONFIG_DIR` (`~/.config/crew`) while enforcing Memory Write Authority (blocking `<untrusted_*_data>` from mutating `preferences` or `learned-skills`).
 
 ## Canonical Wire Envelopes
 
@@ -33,5 +33,5 @@ Follow `AGENTS.md` in the repository root for every CloudOps, DevOps, IaC, deplo
 - `infrasmith-iac` — Branch 1: declarative IaC, worktree port/DB/tmp isolation, least-privilege IAM, and `DomainCraft` safe weights hygiene.
 - `infrasmith-deploy` — Branch 2: zero-downtime rollouts, verbatim `< 60s` rollback drills, hard human sign-off gate, and GovCloud/BAA/PCI enclave locks.
 - `infrasmith-finops` — Branch 3: cost-shaped ops tiering (CLI/`$0` local LLMs), golden-signal observability, SLO alerts, FinOps/`DomainCraft` ceilings, and Crew Spark (`✦`) `.crew/sparks.yaml`.
-- `infrasmith-memory` — unified `$CREW_CONFIG_DIR` 3-Tier Memory Inspector (`inspect|pin|edit|forget|reset`).
+- `infrasmith-memory` — unified `$CREW_CONFIG_DIR` 3-Tier Memory Inspector (`inspect|pin|unpin|edit|forget|reset`).
 - `infrasmith-gain` — local SRE reliability telemetry, guard blocks, and VIBES `.ai-audit/` status.

@@ -33,7 +33,7 @@ subscriptions:
     require_verbatim_stdout: true
     prefilter:
       mode: zero-token-cli
-      command: "terraform plan -detailed-exitcode -no-color || true"
+      command: "terraform plan -detailed-exitcode -no-color"
       skip_if_exit_code: 0
       max_stdout_tokens: 1024
     circuit_breaker:
@@ -44,7 +44,8 @@ subscriptions:
       at `{{SPARK_TIMESTAMP_ISO}}` using `$0` local LLM (`Ollama`/`LM Studio`) triage.
       Compare pre-filter plan output against `.infrasmith.json` and `.neckbeard.json`.
       If zero drift, zero IAM `*:*` wildcards, and zero unsafe model weights
-      (`.pkl`/`.joblib`/`.pt`) exist, return `No change`. Otherwise paste verbatim
+      (`.pkl`/`.pickle`/`.joblib`/`.pt`/`.pth`/`.ckpt`, `pickle.load`/`joblib.load`/`dill`/`cloudpickle`,
+      or unguarded `torch.load`) exist, return `No change`. Otherwise paste verbatim
       `plan`/`diff` stdout + exit code, append a censored `< 4096`-byte LF-only finding
       to `.rainmaker-inbox.jsonl`, and emit a read-only Delta-Only Executive Brief
       (never run `apply -auto-approve`, migrations, or destructive deletes without human sign-off).
@@ -74,7 +75,7 @@ subscriptions:
       CLI checks and `$0` local LLM triage, pasting verbatim healthcheck stdout + exit code.
       Record passive Training-Free GRPO signal (`deploy_clean` or `deploy_rollback`) inside
       the active `$CREW_CONFIG_DIR` enclave compartment only. If SLO burn exceeds threshold,
-      surface the verified 1-click rollback command and emit `[CREW-PUSHBACK severity=hard-block]`
+      surface the verified 1-click rollback command and emit `[CREW-PUSHBACK id={{SPARK_DEPLOY_ID}} from=infrasmith severity=hard-block]`
       for mandatory human confirmation.
 
   # 3. FinOps, DomainCraft compute/disk/RAM ceiling & regulated enclave policy sync

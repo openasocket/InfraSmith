@@ -1,3 +1,5 @@
+> [!NOTE] Historical `v0.1.0` build playbook (2026-11-23) — superseded by the current codebase (`v0.1.7`). See `SPEC.md`, `README.md`, and `INSTALL.md` for current architecture and manifests.
+
 # InfraSmith Build Phase 1: Package Metadata, 8-Harness Manifests & Seed Stores
 
 <!-- MAESTRO:MODEL tier="medium" effort="medium" reason="Scaffolding manifests, package metadata, LICENSE, SPEC.md, and initial JSON seeds follows well-defined Crew Universe schemas and benefits from balanced precision without requiring maximum reasoning." -->

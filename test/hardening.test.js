@@ -186,7 +186,7 @@ test('hardening (Class 1): SYNC_ITEMS includes lib, excludes .github/workflows a
     fs.mkdirSync(ocPluginsDir, { recursive: true });
     fs.symlinkSync(outside, path.join(ocPluginsDir, 'infrasmith.mjs'));
     assert.throws(
-      () => installer.syncOpenCode({}, sb.homeDir, '0.1.6', { env: sb.env, rootDir: ROOT, dryRun: false, skipCli: true }),
+      () => installer.syncOpenCode({}, sb.homeDir, '0.1.7', { env: sb.env, rootDir: ROOT, dryRun: false, skipCli: true }),
       /symlink/i
     );
     assert.equal(fs.readFileSync(outside, 'utf8'), 'outside');

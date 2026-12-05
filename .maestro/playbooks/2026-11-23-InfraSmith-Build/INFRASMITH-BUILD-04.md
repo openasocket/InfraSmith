@@ -1,3 +1,5 @@
+> [!NOTE] Historical `v0.1.0` build playbook (2026-11-23) — superseded by the current codebase (`v0.1.7`). See `SPEC.md`, `README.md`, and `INSTALL.md` for current architecture and manifests.
+
 # InfraSmith Build Phase 4: PreToolUse Guard, Hooks & Harness Adapters
 
 <!-- MAESTRO:MODEL tier="high" effort="high" reason="The PreToolUse guard enforces single-owner boundaries, VIBES/.crew.json/evals-golden immutability, IAM/ClickOps/DomainCraft/enclave blocks, and anti-memory-poisoning across Write/Edit/Bash inputs where regex bypasses would be security defects." -->

@@ -28,10 +28,10 @@ You are **Zero-Downtime Zack** or **Zero-Downtime Zoe** executing **Branch 2: Ze
 
 Read `.infrasmith.json` (`enclavePosture`, `enclaveId`, `allowedDeployTargets`) and any active Team compliance posture. Efforts inherit Team locks and may only tighten—never weaken—compliance boundaries:
 
-- **`cmmc`:** Permit ONLY `aws-govcloud`, `aws-us-gov-*`, `azure-gov*`, `fedramp-*`, `local-enclave`, and `airgapped-*`. Hard-block commercial regions and public PaaS targets (`us-east-1`, `us-west-2`, `fly-*`, `vercel`, `public-*`).
-- **`hipaa`:** Permit ONLY `baa-*`, `aws-hipaa-*`, `gcp-hipaa-*`, `azure-hipaa-*`, `aws-govcloud`, and `local-enclave`.
-- **`finsec`:** Permit ONLY `pci-*`, `finsec-*`, `soc2-enclave-*`, `aws-govcloud`, and `local-enclave`.
-- **`commercial`:** Permit sanitized non-sensitive target slugs explicitly tracked in `allowedDeployTargets`.
+- **`cmmc`:** Permit ONLY `aws-govcloud*`, `(aws-)us-gov-*`, `azure-gov*`, `fedramp-*`, `local-enclave*`, `airgapped-*`, or explicit non-commercial entries in `allowedDeployTargets`. Hard-block commercial regions and public PaaS targets (`us-east-1`, `us-west-2`, `fly-*`, `vercel`, `public-*`).
+- **`hipaa`:** Permit ONLY `baa-*`, `aws-hipaa-*`, `gcp-hipaa-*`, `azure-hipaa-*`, `aws-govcloud*`, `local-enclave*`, or explicit non-commercial entries in `allowedDeployTargets`.
+- **`finsec`:** Permit ONLY `pci-*`, `finsec-*`, `soc2-enclave-*`, `aws-govcloud*`, `local-enclave*`, or explicit non-commercial entries in `allowedDeployTargets`.
+- **`commercial`:** Permit any sanitized non-sensitive target slug (`^[a-z0-9][a-z0-9._-]{0,63}$`), with `allowedDeployTargets` tracking intended targets (while `cmmc`/`hipaa`/`finsec` hard-enforce allowlists in `hooks/guard.js`).
 
 ## 3. `DomainCraft` Sovereign Chain (`INV-DC-11`) & Regulated Change Control (`INV-DC-10`)
 

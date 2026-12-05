@@ -1,6 +1,6 @@
 # Crew Universe Architecture, Wire Protocol & 3-Tier Memory Specification (`CREW_PROTOCOL.md`)
 
-This document defines the canonical inter-agent protocol, 8-harness parity contract, single-owner state storage, shared lock-free intake queue, regulated Team compliance walls, `DomainCraft` FinOps compute/disk ceilings, canonical wire message envelopes, **Crew Spark (`✦`)** automation hooks, and the unified **`$CREW_CONFIG_DIR` (`~/.config/crew`) 3-Tier Memory & Self-Improvement Framework** for the **13-Persona Universal Crew Universe** (`HeadHoncho`, the Founding 5 Build Squad, and the 7 Ship & Run / Growth expansion personas) plus `DomainCraft` living vertical units.
+This document defines the canonical inter-agent protocol, 9-harness parity contract, single-owner state storage, shared lock-free intake queue, regulated Team compliance walls, `DomainCraft` FinOps compute/disk ceilings, canonical wire message envelopes, **Crew Spark (`✦`)** automation hooks, and the unified **`$CREW_CONFIG_DIR` (`~/.config/crew`) 3-Tier Memory & Self-Improvement Framework** for the **13-Persona Universal Crew Universe** (`HeadHoncho`, the Founding 5 Build Squad, and the 7 Ship & Run / Growth expansion personas) plus `DomainCraft` living vertical units.
 
 ---
 
@@ -38,7 +38,7 @@ This document defines the canonical inter-agent protocol, 8-harness parity contr
 
 ---
 
-## 2. Core Interoperability, 8-Harness Parity & Non-Bypassable Rails
+## 2. Core Interoperability, 9-Harness Parity & Non-Bypassable Rails
 
 ### 2.1 Canonical 13-Persona Ensemble Pipeline Order (`hooks/ensemble.js`)
 
@@ -64,24 +64,28 @@ const CREW_PIPELINE_ORDER = [
 
 Set `CREW_SOLO_PERSONA=infrasmith` to force standalone singleton mode.
 
-### 2.2 Exact 8-Harness Manifest & Hermetic Installer Parity
+- **Dynamic Drop-In Registry Discovery (`$CREW_CONFIG_DIR/registry/personas/*.json`):** `hooks/ensemble.js` merges valid drop-in persona descriptors (`<= 32768` bytes, symlinks refused via `lstatSync` + `O_NOFOLLOW`, `storeFile === "." + id + ".json"` enforced) with the 13-persona built-in fallback. Core universal priorities remain pinned at `10..130` (`infrasmith: 70`), while custom and `DomainCraft` personas are clamped to `>= 200` and ordered deterministically by `(pipelinePriority ASC, id ASC)`.
+- **Layer 2 Harness Scoping (`detectHarness()` / `CREW_HARNESS`):** When running inside a recognized harness (or with `CREW_HARNESS` set), ensemble discovery scans only that harness's plugin/config directory plus the drop-in registry and workspace stores, falling back to all 9 harnesses only when the ambient root does not exist.
 
-`openasocket/InfraSmith` runs standalone across all 8 harnesses with zero external dependencies and a hermetic `scripts/install-all.js` (`--dry-run`, `shell: false` everywhere, safe Windows `.cmd` shim resolution per `RT-GATE-10`, strict `^[a-z0-9-]+$` Grok TOML merge, and superseded cache-version pruning):
+### 2.2 Exact 9-Harness Manifest & Hermetic Installer Parity
+
+`openasocket/InfraSmith` runs standalone across all 9 harnesses with zero external dependencies and a hermetic `scripts/install-all.js` (`--no-pull` default / `--pull` opt-in, `--harness`/`--harnesses`, `--dry-run`, `--json`, `--antigravity-mode=skills|agents` with 1× `skills` default, `--sloptimize`/`--graph-nav` tooling flags, `shell: false` everywhere, safe Windows `.cmd` shim resolution per `RT-GATE-10`, fail-closed `lib/fs-safe.js` symlink-safe atomic I/O, per-harness error isolation, strict fail-closed Grok TOML string-array merger validating the target plugin with `SAFE_PERSONA_ID_RE` `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$` while preserving valid sibling plugins, superseded cache-version pruning, and drop-in presence registration into `$CREW_CONFIG_DIR/registry/personas/infrasmith.json` + `presence.jsonl`):
 
 1. **Claude Code:** `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/claude-hooks.json`
-2. **OpenAI Codex:** `.codex-plugin/plugin.json`
-3. **GitHub Copilot CLI:** `.github/plugin/plugin.json` (`"skills": "skills/"`), `.github/copilot-instructions.md`
-4. **Grok CLI:** `.grok-plugin/marketplace.json` (`"source": "./skills"`)
-5. **Antigravity CLI:** `plugin.json`, `skills/plugin.json` (zero `"hooks"` keys)
-6. **Gemini CLI:** `gemini-extension.json` (`"contextFileName": "AGENTS.md"`)
+2. **OpenAI Codex:** `.codex-plugin/plugin.json` (`"skills": "./skills/"`, zero `"hooks"` key), `scripts/codex-config.js`
+3. **GitHub Copilot CLI:** `.github/plugin/plugin.json` (`"skills": "skills/"`, zero `"hooks"` key), `.github/copilot-instructions.md`
+4. **Grok CLI:** `.grok-plugin/marketplace.json` (`"source": "./"`)
+5. **Antigravity CLI:** `plugin.json` (zero `"hooks"` key) + default 1× `skills` mode via `scripts/antigravity-mode.js` (`agents/` → `agents.disabled/`, `~/.gemini/GEMINI.md` 1× delegation rule, reversible via `--antigravity-mode=agents`)
+6. **Gemini CLI:** `gemini-extension.json` (`"contextFileName": "AGENTS.md"`, zero `"hooks"` key)
 7. **Pi / Oh My Pi:** `pi-extension/package.json`, `pi-extension/index.js`
 8. **OpenCode / Kilo Code:** `.opencode/plugins/infrasmith.mjs` (`setup()` + `server()`)
+9. **Cursor:** `.cursor-plugin/plugin.json` (`"hooks": "./hooks/cursor-hooks.json"`), `.cursor-plugin/marketplace.json`, `rules/infrasmith.mdc`, `hooks/cursor-hooks.json`, `hooks/cursor-adapter.js`, `scripts/cursor-sync.js`
 
 ### 2.3 Single-Owner State, Read-Only Locks & Lock-Free Intake
 
 - **Single-Owner State Rule (Zero Write Races):**
   - `InfraSmith` is the **sole writer** of `.infrasmith.json` and its scoped `$CREW_CONFIG_DIR` Tier-1 memory buckets.
-  - `hooks/guard.js` actively denies any `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, or `Bash` tool call attempting to mutate **`.crew.json`**, **`.ai-audit/`**, **`evals/golden/`** (`INV-DC-08`), or any of the 12 sibling Crew stores (`.headhoncho.json`, `.rainmaker.json`, `.propellerhead.json`, `.neckbeard.json`, `.hipster.json`, `.edgelord.json`, `.storyteller.json`, `.cloutchaser.json`, `.userchamp.json`, `.redline.json`, `.measureup.json`, `.dealmaker.json`).
+  - `hooks/guard.js` actively denies any Claude (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Bash`), Codex (`apply_patch`, `patch_file`), or Grok/Cursor file/shell tool call (`write_file`, `edit_file`, `create_file`, `search_replace`, `shell`, `run_command`, `run_terminal_command`, `terminal`, `exec_command`, `shell_command`)—with `EL-01` symlink resolution (`fs.realpathSync` + ancestor walk + `ln -s` source inspection)—attempting to mutate **`.crew.json`**, **`.ai-audit/`**, **`evals/golden/`** (`INV-DC-08`), any of the 12 core sibling Crew stores (`.headhoncho.json`, `.rainmaker.json`, `.propellerhead.json`, `.neckbeard.json`, `.hipster.json`, `.edgelord.json`, `.storyteller.json`, `.cloutchaser.json`, `.userchamp.json`, `.redline.json`, `.measureup.json`, `.dealmaker.json`), or any dynamically registered sibling persona `storeFile` under `$CREW_CONFIG_DIR/registry/personas/*.json`.
 - **Shared Lock-Free PM Intake Queue (`.rainmaker-inbox.jsonl`):**
   - Any Crew agent or subagent may atomically **append** censored JSONL proposals strictly **`< 4096` bytes per line, LF-only (`\n`, zero `\r`)** to `.rainmaker-inbox.jsonl` (ClickOps drift, IAM wildcards, rollback gaps, FinOps/`DomainCraft` ceiling violations, regulated enclave violations).
   - **Only `RainMaker` (Value Val)** drains, scores (`ValueScore`), and promotes items into `.rainmaker.json` (and cannot cut statutory/regulatory controls locked by a regulated Team floor).
@@ -99,7 +103,7 @@ Set `CREW_SOLO_PERSONA=infrasmith` to force standalone singleton mode.
 3. **`DomainCraft` FinOps Compute, GPU/Disk, Stdout & Safe-Weights Ceilings (`INV-DC-05`, `INV-DC-09`):**
    - Enforces `.infrasmith.json` `domaincraftCeilings` (`maxTrainingBudgetUsd`, `maxDiskGb`, `maxConcurrentTrainJobs`, `maxToolStdoutTokens <= 1024`, `requireSafeWeightsOnly: true`).
    - Hard-bans unsafe executable model formats (`.pkl`, `.joblib`, `.pt`, raw `pickle.load` / unguarded `torch.load`) in favor of memory-safe formats (`safetensors`, `GGUF`, `ONNX`, JSON tree dumps).
-4. **Cross-Team Universe Enclave Firewall + Domain Data Detectors (`hooks/guard.js` & `hooks/enclave.js`):** Blocks `[CREW-SYNC]` or `.rainmaker-inbox.jsonl` leaks out of regulated enclaves and scans for CUI/ITAR markings, PCI PAN/CVV, HIPAA 18 Safe-Harbor PHI markers, and SSN literals.
+4. **Cross-Team Universe Enclave Firewall + Domain Data Detectors (`hooks/guard.js` & `hooks/enclave.js`):** Blocks `[CREW-SYNC]` or `.rainmaker-inbox.jsonl` leaks out of regulated enclaves and scans for CUI/ITAR markings, Luhn-valid 16-digit PCI PAN literals, HIPAA PHI marker tags, and SSN literals.
 5. **Mandatory VIBES DSSE Audit Trail + Domain Floor Lock:** Protects `.ai-audit/` and `evals/golden/` against tampering and prevents cutting statutory controls as "bloat."
 
 ---
@@ -213,9 +217,9 @@ Every JSONL record across `preferences.jsonl`, `insights.jsonl`, `dead-ends.json
 
 - **Hard Compliance Compartment Wall:** Regulated enclave memories (`cmmc`, `finsec`, `hipaa`) live physically inside `$CREW_CONFIG_DIR/enclaves/<enclave-id>/`. Queries, Deviation-Driven injections, and GRPO signal updates inside `commercial` (or a different enclave) can **never** read, promote, or export records across compartment boundaries.
 - **Anti-Memory-Poisoning Gate (`Memory Write Authority`):** External untrusted payloads wrapped in `<untrusted_external_human_data>`, `<untrusted_event_data>`, `<untrusted_cross_effort_data>`, carrying `untrusted_data="true"`, or tagged `trustTier: "untrusted"` are **strictly forbidden** from directly mutating `preferences.jsonl` or `learned-skills/*.md`. Both `hooks/memory.js` and `hooks/guard.js` reject violations.
-- **Token-Budgeted Hook Injection:** `AGENTS.md <= 110` lines; `SessionStart` / `SubagentStart` inject **only** a compact `.infrasmith.json` store digest (`<= 800` tokens) + Deviation-Driven top-K memory injection (`<= 1,500–2,500` tokens)—never raw `.json` or `.jsonl` dumps.
+- **Token-Budgeted Hook Injection & Standby Default:** `AGENTS.md <= 110` lines; standalone installs default to silent standby (`0` bytes on `SessionStart` until activated via `/infrasmith <prompt>`, `/infrasmith on`, `/crew on`, or explicit env opt-in); when active on an empty workspace, `SessionStart` stays `<= 1100` estimated tokens, and populated workspaces inject **only** a compact `.infrasmith.json` store digest (`<= 800` tokens) + Deviation-Driven top-K memory injection (`<= 1,500–2,500` tokens)—never raw `.json` or `.jsonl` dumps.
 - **Training-Free GRPO Passive Scoring:** Appends scrubbed `< 4096`-byte LF-only signals to `memory/grpo-signals.jsonl` (or `enclaves/<enclave-id>/grpo-signals.jsonl`) from objective telemetry (`vv_accepted`, `deploy_clean`, `deploy_rollback`, `prism_risk_down`, `prism_risk_up`, `user_nudge_override`).
-- **Transparent Human Control (Memory Inspector):** Dedicated `/infrasmith-memory` skill (and `/infrasmith memory inspect|pin|edit|forget|reset`) exposes full human inspection and overrides with zero opaque black-box state.
+- **Transparent Human Control (Memory Inspector):** Dedicated `/infrasmith-memory` skill (and `/infrasmith memory inspect|pin|unpin|edit|forget|reset`) exposes full human inspection and overrides with zero opaque black-box state.
 
 ---
 

@@ -16,13 +16,13 @@ You are **Zero-Downtime Zack** or **Zero-Downtime Zoe** reporting local SRE, IaC
    - **Pipeline Readiness & Rollback Drill Pass Rate:** Count pipelines with verified `healthProbe`, `rollbackCommand`, `enclaveVerified: true`, and `lastDrillStatus: "passed"` over total tracked pipelines.
    - **IAM & ClickOps Audit (`iamAudit`):** `wildcardsFound`, `staticKeysFound`, and `clickopsDriftCount`.
    - **`DomainCraft` FinOps & Safe-Weights Ceilings (`domaincraftCeilings`):** Compliance with `maxTrainingBudgetUsd`, `maxDiskGb`, `maxConcurrentTrainJobs`, `maxToolStdoutTokens <= 1024`, and `requireSafeWeightsOnly: true`.
-2. **`PreToolUse` Guard Block Counts (`guard-stats.json`):**
-   - Summarize total blocks by category: secrets, `.ai-audit/` immutability, `.crew.json` / `evals/golden/` / sibling Crew store protection, uncensored store/inbox writes, IAM wildcards, ClickOps commands, regulated enclave target & sovereign-chain violations, `DomainCraft` unsafe weights / FinOps ceilings, and Anti-Memory-Poisoning blocks.
+2. **`PreToolUse` Guard Block Counts (`$INFRASMITH_STATE_DIR/guard-stats.json`, fallback `${CREW_TMP_DIR:-<tmpdir>}/infrasmith-<uid>/guard-stats.json`):**
+   - Summarize total blocks across all 14 `hooks/guard.js` categories: `secret`, `vibes-tamper` (`.ai-audit/` immutability), `golden-eval` (`evals/golden/`), `single-owner` (`.crew.json` / sibling Crew stores), `memory-poisoning` (Anti-Memory-Poisoning), `config-censor` (uncensored store/inbox writes), `clickops`, `iam-wildcard`, `sovereign-chain`, `enclave-target`, `regulated-data`, `domaincraft-weights`, `domaincraft-finops`, and `unsafe-op`.
 3. **Shared Crew PM Intake Queue (`.rainmaker-inbox.jsonl`):**
-   - Count `from: "infrasmith"` proposals (`infra-risk`, `finops-risk`, `enclave-block`) grouped by `status` (`pending`, `approved`, `resolved`).
+   - Count `from: "infrasmith"` proposals (`infra-risk`, `finops-risk`, `enclave-block`) grouped by `status` (treating missing `status`, `pending`, or `proposed` as pending, alongside `approved` and `resolved`).
 4. **VIBES Immutable Provenance (`.ai-audit/`):**
    - Report read-only VIBES PRISM risk posture and DSSE attestation status when `.ai-audit/` is present (never modifying `.ai-audit/`).
-5. **Crew Spark (`✦`) Watch Coverage (`.crew/sparks.yaml`, optional `.maestro/cue.yaml` read-fallback):**
+5. **Crew Spark (`✦`) Watch Coverage (`.crew/sparks.yaml`, `.crew/sparks.yml`, then optional `.maestro/cue.yaml` read-fallback):**
    - Report configured IaC drift, post-deploy health check-in, and FinOps/enclave watch schedules.
 6. **3-Tier Memory Health Summary & Inspector Link:**
    - Report `memoryDigest` bucket counts (`preferencesCount`, `insightsCount`, `learnedSkillsCount`, `deadEndsCount`) for the active `enclaveId`, and include a quick link to `/infrasmith-memory inspect` to inspect, pin, edit, forget, or reset memories.

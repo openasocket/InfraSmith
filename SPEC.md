@@ -2,9 +2,9 @@
 
 ## 1. Goal & Scope
 
-Build **`InfraSmith`** (`openasocket/InfraSmith`), a 100% standalone, zero-dependency, 8-harness AI agent plugin framework starring **`Zero-Downtime Zack`** (`"persona": "zack"`, default) and **`Zero-Downtime Zoe`** (`"persona": "zoe"`), the **Ship & Run — CloudOps, DevOps & SRE** lead of the **13-Persona Universal Crew Universe**.
+Build **`InfraSmith`** (`openasocket/InfraSmith`), a 100% standalone, zero-dependency, 9-harness AI agent plugin framework starring **`Zero-Downtime Zack`** (`"persona": "zack"`, default) and **`Zero-Downtime Zoe`** (`"persona": "zoe"`), the **Ship & Run — CloudOps, DevOps & SRE** lead of the **13-Persona Universal Crew Universe**.
 
-**Canonical Pitch String (must match identically across `package.json` and all 8-harness JSON manifests):**
+**Canonical Pitch String (must match identically across `package.json` and all 9-harness JSON manifests):**
 
 > Every deployment should be reproducible from versioned IaC, observable with a verified 1-click rollback, hard-capped on cloud spend, and locked to compliant enclaves before a single packet shifts to production.
 
@@ -14,27 +14,35 @@ Build **`InfraSmith`** (`openasocket/InfraSmith`), a 100% standalone, zero-depen
 
 ```text
 InfraSmith/
+├── .gitignore                              # Ignores /rustygraphify-out/, .sloptimize/, and local temp/runtime artifacts
 ├── AGENTS.md                               # <= 110-line core ruleset (matches skills/infrasmith/SKILL.md body byte-for-byte)
-├── README.md                               # Product docs, badges, gates, reliability ladder, 8-harness install guide
+├── README.md                               # Product docs, badges, gates, reliability ladder, 9-harness install guide
+├── INSTALL.md                              # Standalone 9-harness installation, sync, and verification guide
 ├── CREW_PROTOCOL.md                        # 13-Persona Crew Universe wire protocol, single-owner store & 3-Tier Memory spec
 ├── SPEC.md                                 # This engineering specification
 ├── LICENSE                                 # MIT License (InfraSmith Contributors, 2026)
-├── package.json                            # Zero-dependency Node >=18 package ("name": "infrasmith", "version": "0.1.6")
+├── package.json                            # Zero-dependency Node >=18 package ("name": "infrasmith", "version": "0.1.7")
+├── crew-persona.json                       # Self-describing Crew persona descriptor (pipelinePriority: 70, installerTargets)
 ├── favicon.ico                             # Valid 4-byte ICO header root favicon
 ├── .infrasmith.json                        # Censored single-owner store (shared in Git by default)
 ├── plugin.json                             # Root manifest (Antigravity CLI & generic hosts; NO "hooks" key)
-├── gemini-extension.json                   # Gemini CLI manifest ("contextFileName": "AGENTS.md")
+├── gemini-extension.json                   # Gemini CLI manifest ("contextFileName": "AGENTS.md"; NO "hooks" key)
 ├── .claude-plugin/
 │   ├── plugin.json                         # Claude Code manifest ("hooks": ["./hooks/claude-hooks.json"])
 │   └── marketplace.json                    # Claude Code marketplace descriptor
 ├── .codex-plugin/
-│   └── plugin.json                         # OpenAI Codex manifest ("skills": "./skills/", "hooks": "./hooks/claude-hooks.json")
+│   └── plugin.json                         # OpenAI Codex manifest ("skills": "./skills/"; NO "hooks" key)
+├── .cursor-plugin/
+│   ├── plugin.json                         # Cursor manifest ("rules": "./rules", "skills": "./skills", "agents": "./agents", "hooks": "./hooks/cursor-hooks.json")
+│   └── marketplace.json                    # Cursor marketplace descriptor ("source": "./")
 ├── .github/
 │   ├── copilot-instructions.md             # GitHub Copilot instructions (3 Gates, Reliability Ladder, Enclaves, Memory, Envelopes)
-│   └── plugin/
-│       └── plugin.json                     # GitHub Copilot CLI manifest ("skills": "skills/"; NO "hooks" key)
+│   ├── plugin/
+│   │   └── plugin.json                     # GitHub Copilot CLI manifest ("skills": "skills/"; NO "hooks" key)
+│   └── workflows/
+│       └── ci.yml                          # GitHub Actions CI workflow running npm test across Node LTS
 ├── .grok-plugin/
-│   └── marketplace.json                    # Grok CLI marketplace descriptor ("source": "./skills")
+│   └── marketplace.json                    # Grok CLI marketplace descriptor ("source": "./")
 ├── .opencode/
 │   └── plugins/
 │       └── infrasmith.mjs                  # OpenCode / Kilo Code dual-API ESM plugin (setup() + server())
@@ -44,31 +52,61 @@ InfraSmith/
 ├── .crew/
 │   ├── universe-links.json                 # Repo-safe Crew Universe topology & canon contract links (schemaVersion 1)
 │   └── sparks.example.yaml                 # Starter Crew Spark (✦) recipes (.crew/sparks.yaml; optional .maestro/cue.yaml read-fallback)
+├── .maestro/
+│   └── playbooks/
+│       └── 2026-11-23-InfraSmith-Build/
+│           ├── INFRASMITH-BUILD-01.md      # Historical v0.1.0 build playbook (phase 1)
+│           ├── INFRASMITH-BUILD-02.md      # Historical v0.1.0 build playbook (phase 2)
+│           ├── INFRASMITH-BUILD-03.md      # Historical v0.1.0 build playbook (phase 3)
+│           ├── INFRASMITH-BUILD-04.md      # Historical v0.1.0 build playbook (phase 4)
+│           └── INFRASMITH-BUILD-05.md      # Historical v0.1.0 build playbook (phase 5)
+├── rules/
+│   └── infrasmith.mdc                      # Cursor MDC rule (alwaysApply: false lazy default)
 ├── agents/
 │   ├── infrasmith.md                       # Active CloudOps/DevOps/SRE subagent (@infrasmith)
 │   └── infrasmith-auditor.md               # Read-only CloudOps, IAM, Rollback, Enclave & DomainCraft FinOps auditor
 ├── skills/
-│   ├── plugin.json                         # Grok/skills manifest ("skills": "."; NO "hooks" key)
-│   ├── infrasmith/SKILL.md                 # Core ruleset (body === AGENTS.md, <= 110 lines)
-│   ├── infrasmith-iac/SKILL.md             # Branch 1: Declarative IaC, IAM least-privilege & DomainCraft Safe Weights (INV-DC-09)
-│   ├── infrasmith-deploy/SKILL.md          # Branch 2: Zero-downtime rollouts, <60s rollbacks & regulated GovCloud/BAA/PCI locks
-│   ├── infrasmith-finops/SKILL.md          # Branch 3: Golden signals, SLOs, FinOps/DomainCraft ceilings & Crew Spark (✦)
-│   ├── infrasmith-memory/SKILL.md          # Dedicated 3-Tier Memory Inspector (inspect|pin|edit|forget|reset)
-│   └── infrasmith-gain/SKILL.md            # Local SRE reliability telemetry, guard blocks & VIBES .ai-audit/ status
+│   ├── infrasmith/
+│   │   ├── SKILL.md                        # Core ruleset (body === AGENTS.md, <= 110 lines, disable-model-invocation: true)
+│   │   └── agents/openai.yaml              # OpenAI Codex skill metadata (allow_implicit_invocation: false)
+│   ├── infrasmith-iac/
+│   │   ├── SKILL.md                        # Branch 1: Declarative IaC, IAM least-privilege & DomainCraft Safe Weights (INV-DC-09)
+│   │   └── agents/openai.yaml              # OpenAI Codex skill metadata (allow_implicit_invocation: false)
+│   ├── infrasmith-deploy/
+│   │   ├── SKILL.md                        # Branch 2: Zero-downtime rollouts, <60s rollbacks & regulated GovCloud/BAA/PCI locks
+│   │   └── agents/openai.yaml              # OpenAI Codex skill metadata (allow_implicit_invocation: false)
+│   ├── infrasmith-finops/
+│   │   ├── SKILL.md                        # Branch 3: Golden signals, SLOs, FinOps/DomainCraft ceilings & Crew Spark (✦)
+│   │   └── agents/openai.yaml              # OpenAI Codex skill metadata (allow_implicit_invocation: false)
+│   ├── infrasmith-memory/
+│   │   ├── SKILL.md                        # Dedicated 3-Tier Memory Inspector (inspect|pin|unpin|edit|forget|reset)
+│   │   └── agents/openai.yaml              # OpenAI Codex skill metadata (allow_implicit_invocation: false)
+│   └── infrasmith-gain/
+│       ├── SKILL.md                        # Local SRE reliability telemetry, guard blocks & VIBES .ai-audit/ status
+│       └── agents/openai.yaml              # OpenAI Codex skill metadata (allow_implicit_invocation: false)
+├── lib/
+│   └── fs-safe.js                          # Symlink-safe bounded reads, plain-object JSON, O_CREAT|O_EXCL|O_NOFOLLOW atomic writes & POSIX X_OK
 ├── hooks/
-│   ├── claude-hooks.json                   # SessionStart, SubagentStart, UserPromptSubmit, PreToolUse (hooks/hooks.json MUST NOT exist)
+│   ├── claude-hooks.json                   # Claude Code hooks: SessionStart, SubagentStart, UserPromptSubmit, PreToolUse (hooks/hooks.json MUST NOT exist)
+│   ├── cursor-hooks.json                   # Cursor hooks: sessionStart, subagentStart, beforeSubmitPrompt, preToolUse
+│   ├── cursor-adapter.js                   # Cursor lifecycle/tool translator (Shell->Bash, StrReplace->Edit; fail-closed exit 2 on deny)
+│   ├── activation.js                       # Standalone silent standby default, one-shot/session/crew toggles & hydration state
+│   ├── tooling.js                          # Lazy-load tri-state [InfraSmith Tooling] policy (SlopTimize `st` & RustyGraphify)
 │   ├── lib.js                              # Levels, personas, $CREW_CONFIG_DIR resolution, atomic state/telemetry & hook I/O
-│   ├── ensemble.js                         # Exact 13-persona CREW_PIPELINE_ORDER leader election & 8-harness detection
+│   ├── ensemble.js                         # 13-persona CREW_PIPELINE_ORDER + dynamic registry discovery + 9-harness Layer 2 scoping
 │   ├── enclave.js                          # Enclave target allowlists, IAM/ClickOps/FinOps/Regulated/DomainCraft/Sovereign scanners
 │   ├── deploy.js                           # Strict censorship, atomic .infrasmith.json store, Crew peer/Spark readers & <=800-tok digest
 │   ├── memory.js                           # Unified $CREW_CONFIG_DIR 3-Tier Memory engine, Compartment Wall, Anti-Poisoning & GRPO
-│   ├── guard.js                            # PreToolUse guard (VIBES/.crew.json/evals-golden/12 sibling stores/enclaves/DomainCraft/memory)
-│   ├── session-start.js                    # SessionStart hook injecting ensemble rules, <=800-tok digest & <=1500-tok memory
+│   ├── guard.js                            # PreToolUse guard (VIBES/.crew.json/evals-golden/12+ dynamic sibling stores/enclaves/DomainCraft/memory)
+│   ├── session-start.js                    # SessionStart hook injecting ensemble rules, <=800-tok digest, <=1500-tok memory & lazy tooling status
 │   ├── subagent-start.js                   # SubagentStart hook propagating gates, enclave posture, ceilings & single-owner boundaries
-│   └── prompt.js                           # UserPromptSubmit parser (/infrasmith, /zack, /zoe, /ops, /infrasmith-memory, enclave, cap, share)
+│   └── prompt.js                           # UserPromptSubmit parser (/infrasmith, /zack, /zoe, /ops, /crew, /infrasmith-memory, enclave, cap, share)
 ├── scripts/
-│   ├── install-all.js                      # Hermetic 8-harness installer (RT-GATE-10 shell:false, safe .cmd shim, Grok TOML merge, cache pruning)
-│   └── build-assets.js                     # Zero-dependency Node asset generator (SVG + PNG + ICO via built-in fs/path/zlib)
+│   ├── install-all.js                      # Hermetic 9-harness installer (RT-GATE-10 shell:false, safe .cmd shim, Grok TOML merge, cache pruning)
+│   ├── antigravity-mode.js                 # Antigravity 1x skills (default, agents/ -> agents.disabled/) vs 4x agents mode switcher
+│   ├── codex-config.js                     # Codex legacy multi_agent -> agents.enabled TOML migrator via codex app-server
+│   ├── cursor-sync.js                      # Cross-platform Cursor plugin/rules/skills/agents sync & idempotent ~/.cursor/hooks.json merger
+│   └── build-assets.js                     # Zero-dependency Node asset generator (SVG + PNG + ICO via built-in crypto/fs/path/zlib)
 ├── assets/
 │   ├── logo.svg                            # Default dark NOC logo
 │   ├── logo-dark.svg                       # Dark NOC logo
@@ -85,20 +123,42 @@ InfraSmith/
 │   ├── seal-light.svg                      # Light-surface compatibility seal
 │   ├── seal-zack-dark.svg                  # Zack dark seal
 │   ├── seal-zoe-dark.svg                   # Zoe dark seal
+│   ├── hero-dual.png                       # Vendored dual-persona hero artwork
+│   ├── hero-dual-dark.png                  # Vendored dark dual-persona hero artwork
+│   ├── zack.png                            # Vendored Zero-Downtime Zack portrait
+│   ├── zack-dark.png                       # Vendored Zero-Downtime Zack dark portrait
+│   ├── zack-sticker.png                    # Vendored Zero-Downtime Zack sticker art
+│   ├── zoe.png                             # Vendored Zero-Downtime Zoe portrait
+│   ├── zoe-dark.png                        # Vendored Zero-Downtime Zoe dark portrait
+│   ├── zoe-sticker.png                     # Vendored Zero-Downtime Zoe sticker art
 │   ├── favicon.ico                         # Vendored ICO asset
 │   └── icons/
+│       ├── apple-touch-icon.png            # Vendored Apple touch icon PNG
+│       ├── favicon-16x16.png               # Vendored 16x16 favicon PNG
+│       ├── favicon-32x32.png               # Vendored 32x32 favicon PNG
+│       ├── favicon-48x48.png               # Vendored 48x48 favicon PNG
+│       ├── icon-192.png                    # Vendored 192x192 app icon PNG
+│       ├── icon-512.png                    # 512x512 RGBA PNG app icon
+│       ├── icon-1024.png                   # Vendored 1024x1024 app icon PNG
 │       ├── icon-zack.svg                   # Zack vector icon
 │       ├── icon-zoe.svg                    # Zoe vector icon
-│       ├── icon-512.png                    # 512x512 RGBA PNG app icon
 │       ├── icon-zack-512.png               # 512x512 RGBA PNG Zack icon
 │       └── icon-zoe-512.png                # 512x512 RGBA PNG Zoe icon
 └── test/
-    ├── hooks.test.js                       # Guard, enclave, DomainCraft, deploy store, prompt, ensemble & installer tests
+    ├── activation.test.js                  # Standalone silent standby, one-shot, /crew on, disable-model-invocation tests
+    ├── antigravity-mode.test.js            # Antigravity 1x skills vs 4x agents mode and ~/.gemini/GEMINI.md rule tests
+    ├── assets-xml.test.js                  # SVG XML well-formedness, comment safety & atomic build-assets tests
+    ├── cursor.test.js                      # Cursor manifest, .mdc rule, cursor-adapter, cursor-sync & hardening tests
+    ├── graph-navigation.test.js            # SlopTimize & RustyGraphify lazy-load policy, CLI flags & zero-bloat tests
+    ├── hardening.test.js                   # lib/fs-safe, Grok TOML parser, Windows shims, codex-config & isolation tests
+    ├── hooks-hardening.test.js             # Atomic hook writers, symlink refusal, zero Math.random, O_NOFOLLOW bounded reads, X_OK & PATHEXT
+    ├── hooks.test.js                       # Unit & integration tests for guard, deploy, prompt, enclave, ensemble & <=1100-tok SessionStart budget
     ├── memory.test.js                      # Unified $CREW_CONFIG_DIR 3-Tier Memory, Compartment Wall, Anti-Poisoning & GRPO tests
-    └── portable.test.js                    # 8-harness parity, layout, AGENTS.md === SKILL.md, hygiene & ESM adapter tests
+    ├── portable.test.js                    # 9-harness parity, layout, AGENTS.md === SKILL.md, hygiene & ESM adapter tests
+    └── registry.test.js                    # crew-persona.json schema, drop-in registry discovery, anti-hijack & --harness tests
 ```
 
-> **Hook-Split Parity Invariant:** `hooks/hooks.json` MUST NOT exist. Only `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` reference `hooks/claude-hooks.json`; `plugin.json`, `skills/plugin.json`, and `.github/plugin/plugin.json` MUST NOT contain a `"hooks"` key.
+> **Hook-Split Parity Invariant:** `hooks/hooks.json` and `skills/plugin.json` MUST NOT exist. Only `.claude-plugin/plugin.json` references `["./hooks/claude-hooks.json"]`, and `.cursor-plugin/plugin.json` references `"./hooks/cursor-hooks.json"`. `plugin.json`, `.codex-plugin/plugin.json`, `.github/plugin/plugin.json`, and `gemini-extension.json` MUST NOT contain a `"hooks"` key.
 
 ---
 
@@ -138,6 +198,20 @@ const CREW_PIPELINE_ORDER = [
 ```
 
 Setting `CREW_SOLO_PERSONA=infrasmith` forces standalone singleton mode.
+
+- **Dynamic Drop-In Registry Discovery (`$CREW_CONFIG_DIR/registry/personas/*.json`):** `hooks/ensemble.js` merges valid drop-in persona descriptors (`<= 32768` bytes, symlinks refused via `lstatSync` + `O_NOFOLLOW`, secrets/URLs/local paths rejected, `storeFile === "." + id + ".json"` enforced) with the 13-persona built-in fallback. Core universal priorities are pinned to `10..130` (`infrasmith: 70`); custom and `DomainCraft` personas are clamped to `>= 200` and sorted deterministically by `(pipelinePriority ASC, id ASC)`.
+- **Layer 2 Harness Scoping (`detectHarness()` / `CREW_HARNESS`):** When running inside a recognized harness (or when `CREW_HARNESS` is set), `detectCrewEnsemble()` scans only that harness's config/plugin root plus the drop-in registry and current workspace stores, falling back to all 9 harnesses only if the ambient harness root is absent.
+
+### 3.4 Standalone Standby Activation, Token Budget & Lazy-Load Tooling (`hooks/activation.js`, `hooks/tooling.js`)
+
+- **Silent Standby Default (`hooks/activation.js`):** Standalone installations default to dormant standby (`0` bytes on `SessionStart`, ordinary prompts, generic subagents, and `PreToolUse` guard) until explicitly activated via:
+  1. **One-shot turn:** `/infrasmith <prompt>` (activates persona + guard for that turn only, then returns to standby).
+  2. **Session enable:** `/infrasmith on|lite|full|paranoid` (disable via `/infrasmith off`).
+  3. **Whole-Crew lazy mode:** `/crew on` (relevance-gated: each specialist hydrates once on domain match; disable via `/crew off`).
+  4. **Explicit env opt-in / orchestrator targeting:** `CREW_ACTIVE_PERSONA=infrasmith`, `CREW_SOLO_PERSONA=infrasmith`, `CREW_ENABLED=1`, `CREW_EAGER_LOAD=1`, `INFRASMITH_LEVEL=lite|full|paranoid`, or `INFRASMITH_AUTO_ACTIVATE=1`.
+- **No Uninvited Skill Auto-Invocation:** Every `skills/*/SKILL.md` declares `disable-model-invocation: true` in YAML frontmatter.
+- **Empty-Workspace Token Budget:** When active on an empty workspace, `SessionStart` context stays strictly `<= 1100` estimated tokens.
+- **Lazy-Load `[InfraSmith Tooling]` (`hooks/tooling.js`):** Evaluates a tri-state (`auto|enabled|disabled`) policy for SlopTimize (`st`) and RustyGraphify graph navigation from CLI/persisted `$CREW_CONFIG_DIR/agents/infrasmith/config.json`, env vars (`CREW_SLOPTIMIZE_MODE`, `CREW_GRAPH_NAVIGATION_MODE`, `ST_DISABLED=1`), and `$CREW_CONFIG_DIR/registry.json`. Emits compact `[InfraSmith Tooling]` guidance referencing `$CREW_SLOPTIMIZE_PROMPT` / `$CREW_GRAPH_NAVIGATION_PROMPT` (symlink-refused, zero raw host paths) only when relevant or explicitly opted out.
 
 ---
 
@@ -197,35 +271,42 @@ Every JSONL line is scrubbed via `SENSITIVE_TEXT`, terminated with LF (`\n`, zer
 
 ### 5.1 Regulated Enclave Deploy Locks (`CMMC` / `FinSec` / `HIPAA`, `INV-DC-10` & `INV-DC-11`)
 
-- **`cmmc`:** Permits only `aws-govcloud`, `aws-us-gov-*`, `azure-gov*`, `fedramp-*`, `local-enclave`, `airgapped-*`; blocks commercial regions (`us-east-1`, `us-west-2`, `fly-*`, `vercel`, `public-*`).
-- **`hipaa`:** Permits only `baa-*`, `aws-hipaa-*`, `gcp-hipaa-*`, `azure-hipaa-*`, `aws-govcloud`, `local-enclave`.
-- **`finsec`:** Permits only `pci-*`, `finsec-*`, `soc2-enclave-*`, `aws-govcloud`, `local-enclave`.
+- **`cmmc`:** Permits only `aws-govcloud*`, `(aws-)us-gov-*`, `azure-gov*`, `fedramp-*`, `local-enclave*`, `airgapped-*`; blocks commercial regions (`us-east-1`, `us-west-2`, `fly-*`, `vercel`, `public-*`).
+- **`hipaa`:** Permits only `baa-*`, `aws-hipaa-*`, `gcp-hipaa-*`, `azure-hipaa-*`, `aws-govcloud*`, `local-enclave*`.
+- **`finsec`:** Permits only `pci-*`, `finsec-*`, `soc2-enclave-*`, `aws-govcloud*`, `local-enclave*`.
 - **Sovereign Fallback Chain (`INV-DC-11`):** Inside regulated enclaves, blocks commercial/public fallback endpoints (`api.openai.com`, `api.anthropic.com`, `generativelanguage.googleapis.com`) alongside local SLMs and blocks exporting CUI/PHI/PCI-tainted weights or datasets outside the enclave.
-- **Regulated Change Control (`INV-DC-10`):** Enforces `Stage & Propose` change packets (`CM.L2-3.4.3` / Fed SR 11-7) and scans for CUI/ITAR markings, PCI PAN 16-digit literals, HIPAA Safe-Harbor PHI markers, and SSN literals.
+- **Regulated Change Control (`INV-DC-10`):** Enforces `Stage & Propose` change packets (`CM.L2-3.4.3` / Fed SR 11-7) and scans for CUI/ITAR markings, Luhn-valid 16-digit PCI PAN literals, HIPAA PHI marker tags, and SSN literals.
 
 ### 5.2 `DomainCraft` FinOps & Safe-Weights Ceilings (`INV-DC-05`, `INV-DC-08`, `INV-DC-09`)
 
 - **FinOps & Zero-Noise CLI Ceilings (`INV-DC-05`):** Enforces `.infrasmith.json` `domaincraftCeilings` (`maxTrainingBudgetUsd <= 50`, `maxDiskGb <= 25`, `maxConcurrentTrainJobs <= 1`, `maxToolStdoutTokens <= 1024`) across `tool-manifest.json`, `domaincraft.manifest.json`, training configs, and GPU cluster IaC (`p4d`/`p5`/`a100`/`h100` without explicit caps).
-- **Golden Eval Immutability (`INV-DC-08`):** `hooks/guard.js` treats `evals/golden/` as strictly read-only across `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, and `Bash` mutations (including normalized `../` traversal).
+- **Golden Eval Immutability (`INV-DC-08`):** `hooks/guard.js` treats `evals/golden/` as strictly read-only across Claude (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Bash`), Codex (`apply_patch`, `patch_file`), and Grok/Cursor file & shell tools (`write_file`, `edit_file`, `create_file`, `search_replace`, `shell`, `run_command`, `run_terminal_command`, `terminal`, `exec_command`, `shell_command`), including normalized `../` traversal and `EL-01` symlink resolution (`fs.realpathSync` + ancestor walk + `ln -s` source inspection).
 - **Safe Weights Only (`INV-DC-09`):** Allows memory-safe formats (`safetensors`, `GGUF`, `ONNX`, JSON tree dumps) and hard-blocks executable weight formats (`.pkl`, `.joblib`, `.pt`, `pickle.load`, and `torch.load` without `weights_only=True`).
 
-### 5.3 Single-Owner Store & Immutable File Protection
+### 5.3 Single-Owner Store, Immutable File Protection & Guard Hardening
 
 - `InfraSmith` is the **sole writer** of `.infrasmith.json` (or `$CREW_CONFIG_DIR/projects/infrasmith/<repo>-<hash>.json` when `shared: false`).
-- `hooks/guard.js` denies all mutations to `.crew.json`, `.ai-audit/` (VIBES DSSE immutable provenance), `evals/golden/`, and all 12 sibling Crew stores (`.headhoncho.json`, `.rainmaker.json`, `.propellerhead.json`, `.neckbeard.json`, `.hipster.json`, `.edgelord.json`, `.storyteller.json`, `.cloutchaser.json`, `.userchamp.json`, `.redline.json`, `.measureup.json`, `.dealmaker.json`).
+- `hooks/guard.js` denies all mutations across Claude, Codex (`apply_patch`, `patch_file`), and Grok/Cursor file & shell tools (`write_file`, `edit_file`, `create_file`, `search_replace`, `shell`, `run_command`, `run_terminal_command`, `terminal`, `exec_command`, `shell_command`) targeting `.crew.json`, `.ai-audit/` (VIBES DSSE immutable provenance), `evals/golden/`, all 12 built-in sibling Crew stores (`.headhoncho.json`, `.rainmaker.json`, `.propellerhead.json`, `.neckbeard.json`, `.hipster.json`, `.edgelord.json`, `.storyteller.json`, `.cloutchaser.json`, `.userchamp.json`, `.redline.json`, `.measureup.json`, `.dealmaker.json`), and any dynamically registered drop-in persona `storeFile`s discovered under `$CREW_CONFIG_DIR/registry/personas/*.json`.
+- **Hardened Guard Scanners (`EL-01`, `EL-04`, `RT-GATE-01`):** Enforces `EL-01` symlink resolution (`fs.realpathSync` + nearest-ancestor walk + `ln -s` source inspection), `EL-04` full-level `GENERIC_SECRET` literal credential detection and `UNSAFE_SHELL` blocking (pipe-to-shell, TLS off, `chmod 777`, `git --no-verify`), and `RT-GATE-01` multi-view de-obfuscation (zero-width/bidi stripping, NFKC normalization, JSON `\uXXXX`/`\xXX` escape decoding, URL-decoding, and Base64 decoding).
 - Infra blockers append censored `< 4096`-byte LF-only JSONL records to `.rainmaker-inbox.jsonl` (`from: "infrasmith"`).
 - Inbound `[CREW-SYNC]` messages (`RT-GATE-16`) are framed in `<untrusted_cross_effort_data source="<slug>" untrusted_data="true">` and blocked across enclave walls.
 
-### 5.4 Crew Spark (`✦`) Automation & Hermetic 8-Harness Installer (`RT-GATE-10`)
+### 5.4 Crew Spark (`✦`) Automation & Hermetic 9-Harness Installer (`RT-GATE-10`)
 
 - **Crew Spark (`✦`):** Primary automation config lives at `.crew/sparks.yaml` (`crew spark`, `{{SPARK_*}}`), with starter recipes in `.crew/sparks.example.yaml` (`infrasmith-iac-drift-sweep`, `infrasmith-post-deploy-checkin`, `infrasmith-finops-and-enclave-sync`) honoring `delta_only: true`, `always_confirm_actions: true`, and `INV-15` Same-Result-Twice circuit breaking. `hooks/deploy.js` supports optional read-fallback to `.maestro/cue.yaml` when migrating existing setups.
-- **Hermetic `scripts/install-all.js` (`RT-GATE-10`):** Zero external dependencies, `shell: false` on every subprocess, `resolveCmdShim` + `buildSafeSpawnSpec` converting Windows `.cmd`/`.bat` shims into verified contained Node.js entrypoints executed via `process.execPath`, scrubbed child environment (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `GIT_SSH_COMMAND` stripped), strict `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$` Grok TOML merge, and superseded cache-version pruning across Claude Code, OpenAI Codex, and Grok CLI.
+- **Hermetic `scripts/install-all.js` (`RT-GATE-10`):** Zero external dependencies across all 9 harnesses (`claude`, `codex`, `copilot`, `grok`, `antigravity`, `gemini`, `pi`, `opencode`, `cursor`):
+  - Uses `lib/fs-safe.js` for fail-closed symlink-safe bounded reads, plain-object JSON validation, atomic crypto-random temp writes (`O_CREAT|O_EXCL|O_NOFOLLOW` + `fsync`), and POSIX `X_OK` executable checks.
+  - Enforces `shell: false` on every subprocess, `resolveCmdShim` + `buildSafeSpawnSpec` converting Windows `.cmd`/`.bat` shims into verified contained Node.js entrypoints executed via `process.execPath`, and scrubbed child environments (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `GIT_SSH_COMMAND` stripped).
+  - Applies a strict fail-closed Grok `config.toml` string-array parser/merger that validates the target plugin against `SAFE_PERSONA_ID_RE` (`^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`) while preserving all valid existing sibling plugin IDs (including `_`, `.`, `/`, uppercase) across single/multiline arrays, quotes, escapes, `#` comments, and trailing commas.
+  - Supports CLI flags `--harness`/`--harnesses`, `--dry-run`, `--json`, `--no-pull` (default) / `--pull` (opt-in `ff-only` on clean `main` with `origin`), `--sloptimize[=auto|enabled|disabled]` / `--no-sloptimize`, `--graph-nav[=auto|enabled|disabled]` / `--no-graph-nav`, and `--antigravity-mode=skills|agents` (`--antigravity-skills` / `--antigravity-agents`, defaulting to 1× `skills` mode via `scripts/antigravity-mode.js`).
+  - Integrates Cursor sync (`scripts/cursor-sync.js`: plugin, `.mdc` rules, skills, agents, and idempotent `~/.cursor/hooks.json` merge), Codex legacy `multi_agent` config migration (`scripts/codex-config.js`), superseded cache-version pruning (Claude Code, OpenAI Codex, Grok CLI), per-harness error isolation (`runHarnessIsolated`), tooling policy persistence (`$CREW_CONFIG_DIR/agents/infrasmith/config.json`), and drop-in presence registration (`$CREW_CONFIG_DIR/registry/personas/infrasmith.json` with `installerTargets` stripped + `< 4096`-byte LF-only `presence.jsonl`).
 
 ---
 
 ## 6. Verification & Acceptance Criteria
 
-1. `npm test` executes `node --test test/*.test.js` with zero external dependencies and 100% pass rate inside ephemeral temp sandboxes with isolated `CREW_CONFIG_DIR`.
-2. `AGENTS.md` (`<= 110` lines) matches `skills/infrasmith/SKILL.md` body after YAML frontmatter identically.
-3. Exact Canonical Pitch String parity holds across `package.json` and all 8-harness JSON manifests; `hooks/hooks.json` does not exist.
-4. Zero tracked files contain local OS home paths, local workspace directory names, or raw secrets.
+1. `npm test` executes all 11 test suites (`node --test test/*.test.js`) with zero external dependencies and 100% pass rate inside ephemeral temp sandboxes with isolated `CREW_CONFIG_DIR`.
+2. `AGENTS.md` (`<= 110` lines) matches `skills/infrasmith/SKILL.md` body after YAML frontmatter identically, and every `skills/*/SKILL.md` declares `disable-model-invocation: true`.
+3. Exact Canonical Pitch String parity holds across `package.json` and all 9-harness JSON manifests (including `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json`); `hooks/hooks.json` and `skills/plugin.json` do not exist.
+4. Standalone mode defaults to 0-byte silent standby, and active empty-workspace `SessionStart` context stays `<= 1100` estimated tokens.
+5. Zero tracked files contain local OS home paths, local workspace directory names, or raw secrets.
