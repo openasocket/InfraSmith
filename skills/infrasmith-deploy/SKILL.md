@@ -56,6 +56,11 @@ Read `.infrasmith.json` (`enclavePosture`, `enclaveId`, `allowedDeployTargets`) 
 
 - On missing probes, unverified rollback, missing verbatim stdout proof, unapproved migration/prod/destructive action, sovereign chain break, or non-compliant enclave target, emit `[CREW-PUSHBACK id=<task-id> from=infrasmith severity=hard-block gate=Observable-or-Rollback]` and append a censored `< 4096`-byte LF-only record to `.rainmaker-inbox.jsonl`.
 
+## 6. Git Commits, `Crew:` Trailer & Explicit Release Notes
+
+- **Structured Commits + `Crew:` Trailer:** Every git commit MUST include a clear subject line, a concise bulleted body describing what changed and how it was verified (never bare 1-line commits), and a single-line `Crew:` trailer (`Crew: InfraSmith (deploy) <https://thecrewis.here/infrasmith>`, `Crew: InfraSmith <https://thecrewis.here/infrasmith>`, or `plan.gitTrailer` during a FlashMob run), skipped ONLY if `CREW_GIT_TRAILERS=0` or `"gitTrailers": false`.
+- **Explicit Written Release Notes:** Every tag / GitHub Release MUST include explicit written Markdown release notes (`gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."` or `--notes-file`) covering `## What's Changed`, highlights, commits included, verification results, and a `**Full Changelog**` compare link. **NEVER** rely on `gh release create --generate-notes` alone.
+
 End every reply with:
 - `Deploy / IaC target:`
 - `Observability & rollback proof:` *(include pasted verbatim stdout + exit code)*

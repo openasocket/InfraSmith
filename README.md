@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.1.7%20%C2%B7%20MIT-0b1117?style=flat-square&labelColor=06090d&color=22c55e" alt="v0.1.7 · MIT">
+  <img src="https://img.shields.io/badge/version-v0.1.8%20%C2%B7%20MIT-0b1117?style=flat-square&labelColor=06090d&color=22c55e" alt="v0.1.8 · MIT">
   <img src="https://img.shields.io/badge/node-%3E%3D18%20%C2%B7%200%20runtime%20deps-0b1117?style=flat-square&labelColor=06090d&color=38bdf8" alt="Node >=18 · 0 runtime deps">
   <img src="https://img.shields.io/badge/harnesses-9%20Harnesses-0b1117?style=flat-square&labelColor=06090d&color=a78bfa" alt="9 Harnesses">
   <img src="https://img.shields.io/badge/activation-Standalone%20Standby-0b1117?style=flat-square&labelColor=06090d&color=94a3b8" alt="Standalone Standby">
@@ -151,7 +151,7 @@ All commands accept prefixes `/`, `@`, or `$` and persona aliases `infrasmith`, 
 | `/infrasmith-memory forget <id>` | aliases `delete`, `rm` | Removes a single Tier-1 memory record from the active enclave. |
 | `/infrasmith-memory reset` | alias `clear` | Clears all Tier-1 memory buckets inside the active enclave compartment. |
 
-> **Git Commit Trailer:** Enabled by default. When committing work InfraSmith contributed to, it appends a single-line trailer: `Crew: InfraSmith (<short-skill>) <https://thecrewis.here/infrasmith>` (or `Crew: InfraSmith <https://thecrewis.here/infrasmith>`). Disable globally or per-repo via `CREW_GIT_TRAILERS=0` or `"gitTrailers": false` in `.crew.json` / `$CREW_CONFIG_DIR/registry.json`.
+> **Git Commits, `Crew:` Trailer & Explicit Release Notes:** Enabled by default. Every git commit authored by InfraSmith MUST include a clear subject line, a bulleted body covering what changed and how it was verified (never bare 1-line commits), and a single-line trailer: `Crew: InfraSmith (<short-skill>) <https://thecrewis.here/infrasmith>`, `Crew: InfraSmith <https://thecrewis.here/infrasmith>`, or `plan.gitTrailer` (skipped only if `CREW_GIT_TRAILERS=0` or `"gitTrailers": false` in `.crew.json` / `$CREW_CONFIG_DIR/registry.json`). Every tag / GitHub Release MUST include explicit written Markdown release notes (`--notes` / `--notes-file` with `## What's Changed`, highlights, commits, verification, and `**Full Changelog**` link—never bare `--generate-notes`).
 
 ---
 
@@ -205,12 +205,12 @@ node scripts/install-all.js --harness claude,cursor --dry-run --no-pull
 ```
 
 ```text
-InfraSmith (Zero-Downtime Zack / Zoe) Hermetic 9-Harness Sync (v0.1.7 · darwin (arm64) · DRY RUN)
+InfraSmith (Zero-Downtime Zack / Zoe) Hermetic 9-Harness Sync (v0.1.8 · darwin (arm64) · DRY RUN)
 ──────────────────────────────────────────────────────────────────────────────────────
-  ✓ Claude Code            : would sync marketplace/cache -> v0.1.7 and prune superseded versions
+  ✓ Claude Code            : would sync marketplace/cache -> v0.1.8 and prune superseded versions
   ○ OpenAI Codex           : skipped (not selected)
   ...
-  ✓ Cursor                 : would sync plugin, rules, skills, agents & hooks -> v0.1.7
+  ✓ Cursor                 : would sync plugin, rules, skills, agents & hooks -> v0.1.8
 ──────────────────────────────────────────────────────────────────────────────────────
   Target harnesses : claude, cursor
   Presence registry: would register ~/.config/crew/registry/personas/infrasmith.json and append presence event to ~/.config/crew/registry/presence.jsonl

@@ -285,3 +285,16 @@ Inbound `[CREW-SYNC]` payloads are always wrapped in `<untrusted_cross_effort_da
 ## 7. VIBES Immutable Provenance (`.ai-audit/`), `.crew.json` & `evals/golden/`
 
 When `.ai-audit/`, `.crew.json`, or `DomainCraft` `evals/golden/` are present, `hooks/guard.js` treats them as strictly **read-only**—blocking direct writes, edits, deletions, or path-traversed shell redirects—preserving cryptographic DSSE audit trails and immutable evaluation holdouts required by regulated Teams (`CMMC` / `FinSec` / `HIPAA`).
+
+---
+
+## 8. Git Commits, `Crew:` Trailer & Explicit Release Notes Policy
+
+Every Crew persona and agent authoring git commits or publishing tags/releases MUST strictly enforce both rules:
+
+1. **Structured Commit Notes + Mandatory `Crew:` Trailer:**
+   - Every git commit MUST include a clear subject line plus a concise bulleted body describing what changed and how it was verified (**never** bare 1-line commits without context).
+   - Every git commit MUST end with **one** single-line `Crew:` trailer (`Crew: InfraSmith <https://thecrewis.here/infrasmith>`, `Crew: InfraSmith (<short-skill>) <https://thecrewis.here/infrasmith>`, or `plan.gitTrailer` during a FlashMob run; combine multiple personas on one line linking `https://thecrewis.here`). Skip the trailer **ONLY** when explicitly opted out via `CREW_GIT_TRAILERS=0` or `"gitTrailers": false` in `.crew.json` / `$CREW_CONFIG_DIR/registry.json`.
+2. **Explicit Written Markdown Release Notes:**
+   - Every annotated tag / GitHub Release MUST include explicit written Markdown release notes (`gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."` or `--notes-file`) covering `## What's Changed`, highlights, commits included, verification results, and a `**Full Changelog**` compare link.
+   - **NEVER** rely on `gh release create --generate-notes` alone (GitHub omits direct-to-main commits and produces empty 1-line changelog links).

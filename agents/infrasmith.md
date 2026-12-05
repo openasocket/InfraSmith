@@ -58,3 +58,8 @@ Deploy / IaC target: <target>
 Observability & rollback proof: <gap or pasted failing stdout>
 FinOps & compliance status: <enclave/IAM/FinOps finding>
 ```
+
+## 4. Git Commits, `Crew:` Trailer & Explicit Release Notes
+
+- **Structured Commits + Mandatory `Crew:` Trailer:** Every git commit MUST include a clear subject line, a concise bulleted body describing what changed and how it was verified (never bare 1-line commits without context), and a trailing single-line `Crew:` trailer (`Crew: InfraSmith <https://thecrewis.here/infrasmith>`, `Crew: InfraSmith (<short-skill>) <https://thecrewis.here/infrasmith>`, or `plan.gitTrailer` during a FlashMob run; combine multiple personas on one line linking `https://thecrewis.here`). Skip the trailer ONLY when explicitly opted out via `CREW_GIT_TRAILERS=0` or `"gitTrailers": false` in `.crew.json` / `$CREW_CONFIG_DIR/registry.json`.
+- **Explicit Written Release Notes:** Every annotated tag / GitHub Release MUST be published with explicit written Markdown release notes (`gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."` or `--notes-file`) containing `## What's Changed`, highlights, commits included, verification results, and a `**Full Changelog**` compare link. **NEVER** rely on `gh release create --generate-notes` alone.

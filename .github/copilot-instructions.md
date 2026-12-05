@@ -35,3 +35,8 @@ Follow `AGENTS.md` in the repository root for every CloudOps, DevOps, IaC, deplo
 - `infrasmith-finops` — Branch 3: cost-shaped ops tiering (CLI/`$0` local LLMs), golden-signal observability, SLO alerts, FinOps/`DomainCraft` ceilings, and Crew Spark (`✦`) `.crew/sparks.yaml`.
 - `infrasmith-memory` — unified `$CREW_CONFIG_DIR` 3-Tier Memory Inspector (`inspect|pin|unpin|edit|forget|reset`).
 - `infrasmith-gain` — local SRE reliability telemetry, guard blocks, and VIBES `.ai-audit/` status.
+
+## Git Commits, `Crew:` Trailer & Explicit Release Notes
+
+- **Structured Commits + `Crew:` Trailer:** Every git commit MUST have a clear subject line, a concise bulleted body covering what changed and how it was verified (never bare 1-line commits), and a single-line `Crew:` trailer (`Crew: InfraSmith <https://thecrewis.here/infrasmith>`, `Crew: InfraSmith (<short-skill>) <https://thecrewis.here/infrasmith>`, or `plan.gitTrailer` during a FlashMob run; combine multiple personas on `https://thecrewis.here`), skipped ONLY if `CREW_GIT_TRAILERS=0` or `"gitTrailers": false` in `.crew.json` / `$CREW_CONFIG_DIR/registry.json`.
+- **Explicit Written Release Notes:** Every tag / GitHub Release MUST be created with explicit written Markdown release notes (`gh release create vX.Y.Z --title "vX.Y.Z" --notes "..."` or `--notes-file`) covering `## What's Changed`, highlights, commits included, verification results, and a `**Full Changelog**` compare link. **NEVER** rely on `gh release create --generate-notes` alone.
