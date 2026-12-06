@@ -11,7 +11,8 @@
   "pi": "./pi-extension/index.js",
   "bin": {
     "infrasmith-sync": "./scripts/install-all.js",
-    "infrasmith-audit": "./engine/infra-audit.js"
+    "infrasmith-audit": "./engine/infra-audit.js",
+    "infrasmith-install-tools": "./scripts/install-tools.js"
   },
   "files": [
     "AGENTS.md",
@@ -36,10 +37,12 @@
     "engine/",
     "hooks/",
     "lib/",
+    "mcp/",
     "pi-extension/",
     "rules/",
     "skills/",
     "scripts/install-all.js",
+    "scripts/install-tools.js",
     "scripts/antigravity-mode.js",
     "scripts/codex-config.js",
     "scripts/cursor-sync.js",
@@ -49,6 +52,8 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "audit:infra": "node engine/infra-audit.js",
+    "check:tools": "node scripts/install-tools.js --check",
+    "install:tools": "node scripts/install-tools.js",
     "sync": "node scripts/install-all.js",
     "install:all": "node scripts/install-all.js",
     "build:assets": "node scripts/build-assets.js"
