@@ -50,6 +50,12 @@ Read the target Terraform, OpenTofu, Pulumi, AWS CDK, Helm, Kubernetes, Docker C
 1. **Allowed Memory-Safe Formats:** Permit `safetensors`, `GGUF`, `ONNX`, and JSON tree dumps (e.g., XGBoost/LightGBM JSON) for model storage, packaging, and container builds.
 2. **Blocked Executable Formats:** Hard-block `.pkl`, `.pickle`, `.joblib`, `.pt`, `.pth`, `.ckpt` model artifacts, `pickle.load(s)`, `cPickle.load(s)`, `dill.load(s)`, `cloudpickle.load(s)`, `joblib.load()`, and unguarded `torch.load(...)` calls lacking `weights_only=True`.
 
+### On-Demand Local Audit Engine, Offline Dataset & MCP Tooling
+
+- **Deterministic Local Audit (Read-Only):** Run `node engine/infra-audit.js --target <path> --json` for a compact `<= 8 KiB` JSON summary (full raw report spills atomically to `.local/` or `--out <file>`).
+- **Analyzers & Built-In Checks:** Executes installed read-only `opentofu`/`terraform`, `tflint`, `trivy config`, `conftest` (+ local `$CREW_CONFIG_DIR/datasets/cloud-pricing/` CIS Rego), `hadolint`, and `actionlint` alongside built-in GitHub Actions SHA-pinning/permissions, worktree `CREW_PORT_BASE`/`CREW_DB_PATH`/`CREW_TMP_DIR`, and remote state-lock checks.
+- **Opt-In Tool Discovery Only:** Inspect local binary availability via `node scripts/install-tools.js --check` (never auto-install tools or run mutating commands without explicit user opt-in).
+
 ## 5. Single-Owner Store, Inbox Intake & Wire Handoff
 
 - You are the sole writer of `.infrasmith.json`; update `iamAudit` (`wildcardsFound`, `staticKeysFound`, `clickopsDriftCount`) and `pipelines` only there. Never mutate sibling Crew stores, `.crew.json`, `.ai-audit/`, or `evals/golden/`.

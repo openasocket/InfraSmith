@@ -57,6 +57,12 @@ Wire continuous operational hygiene via **Crew Spark (`✦`)** in `.crew/sparks.
 
 Always enforce `always_confirm_actions: true`: migrations, production deploys, and destructive deletes require explicit human sign-off even under `Autopilot`.
 
+### On-Demand Local Audit Engine, Offline Dataset & MCP Tooling
+
+- **Offline FinOps, SLO & Retention Audit (Read-Only):** Run `node engine/infra-audit.js --plan <tfplan.json> --offline-finops --slo-budget --enclave <posture> --json` for a `<= 8 KiB` JSON summary (full report spills to `.local/` or `--out <file>`).
+- **Zero-Credential Offline Dataset:** Reads `$CREW_CONFIG_DIR/datasets/cloud-pricing/` (SHA-256 verified) to compute Terraform/OpenTofu monthly cost deltas, multi-window SLO error-budget burn rates, and cloud log/storage retention TTL compliance with zero cloud credentials.
+- **Fenced Read-Only MCP Templates:** Reference `mcp/connectors.json` (`node engine/mcp-connectors.js --list --json`) for optional read-only observability/FinOps connectors enforcing `INV-16` env-var-only auth, enclave blocking, and `<untrusted_external_human_data>` output fencing.
+
 ## 6. Single-Owner Store & Wire Handoff
 
 - Persist updated caps and pipeline budgets only in `.infrasmith.json`; never mutate sibling Crew stores, `.crew.json`, `.ai-audit/`, or `evals/golden/`.
