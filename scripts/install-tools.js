@@ -277,7 +277,7 @@ function buildSearchEnv(env = process.env, options = {}) {
       ? []
       : isWin
         ? [path.join(home, 'scoop', 'shims'), path.join(home, 'go', 'bin'), path.join(home, '.local', 'bin')]
-        : ['/opt/homebrew/bin', '/usr/local/bin', '/home/linuxbrew/.linuxbrew/bin', path.join(home, '.local', 'bin'), path.join(home, 'go', 'bin')];
+        : ['/opt/homebrew/bin', '/usr/local/bin', path.posix.join('/', 'home', 'linuxbrew', '.linuxbrew', 'bin'), path.join(home, '.local', 'bin'), path.join(home, 'go', 'bin')];
   const merged = [...new Set([...rawDirs, ...extraDirs])].join(sep);
   safeEnv.PATH = merged;
   return safeEnv;
