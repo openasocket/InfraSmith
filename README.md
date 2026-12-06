@@ -32,7 +32,7 @@
   <img src="https://img.shields.io/badge/activation-Standalone%20Standby-0b1117?style=flat-square&labelColor=06090d&color=94a3b8" alt="Standalone Standby">
   <img src="https://img.shields.io/badge/alter--egos-Zero--Downtime%20Zack%20%2F%20Zoe-0b1117?style=flat-square&labelColor=06090d&color=38bdf8" alt="Zero-Downtime Zack / Zoe">
   <img src="https://img.shields.io/badge/gates-IaC%20%C2%B7%20Rollback%20%3C60s%20%C2%B7%20FinOps-0b1117?style=flat-square&labelColor=06090d&color=f59e0b" alt="3 Gates: IaC · Rollback <60s · FinOps">
-  <img src="https://img.shields.io/badge/tests-84%20passing%20(11%20suites)-0b1117?style=flat-square&labelColor=06090d&color=22c55e" alt="84 tests passing across 11 suites">
+  <img src="https://img.shields.io/badge/tests-129%20passing%20(17%20suites)-0b1117?style=flat-square&labelColor=06090d&color=22c55e" alt="129 tests passing across 17 suites">
 </p>
 
 <p align="center">
@@ -196,6 +196,66 @@ node scripts/install-all.js --antigravity-mode=agents
 
 ---
 
+## On-Demand Local Audit Engine, Offline Datasets, Tool Installer & MCP Templates
+
+All tooling loads **strictly on demand** with **0 standby bytes** on ordinary prompts and **zero runtime npm dependencies**:
+
+### Local Deterministic Audit Engine (`engine/infra-audit.js`)
+
+```bash
+# Check installed local analyzers & offline dataset status (<= 8 KiB JSON):
+npm run audit:infra -- --doctor --json
+
+# Run full read-only IaC, supply-chain, worktree, state-lock & Gate 2 audit:
+npm run audit:infra -- --target . --json
+
+# Run Gate 2 rollout/probe/rollback & expand/contract SQL migration checks only:
+node engine/infra-audit.js --target . --checks rollout,migrations --json
+```
+
+- **7 Read-Only External Analyzers** (executed with `shell: false`, scrubbed child env, and fail-closed symlink rejection): `opentofu` (or `terraform`), `infracost`, `tflint`, `trivy` (`trivy config`), `conftest` (+ local CIS Rego policies), `hadolint`, and `actionlint`.
+- **Built-In Offline Checks** (run even with zero external binaries installed): GitHub Actions commit-SHA pinning & least-privilege `permissions`, worktree isolation (`CREW_PORT_BASE`/`CREW_DB_PATH`/`CREW_TMP_DIR`), Terraform/OpenTofu remote state-lock checks, **Gate 2** (`Observable-or-Rollback`) manifest rollout/probe/rollback verification, and expand/contract SQL/schema migration auditing (`INV-LLM-06` Hard Human Gate).
+- **Bounded Output:** Emits a compact `<= 8 KiB` JSON summary to stdout (`--json` / `--max-bytes`) while spilling full raw reports atomically to `.local/` or `--out <dir>`.
+
+### Offline `cloud-pricing` Dataset, SLO Burn-Rate & Retention TTL Audits (`engine/datasets.js`, `engine/finops-offline.js`)
+
+```bash
+# Offline FinOps cost deltas, multi-window SLO error-budget burn rates & log/storage TTL audit:
+node engine/infra-audit.js --plan tfplan.json --offline-finops --slo-budget --enclave cmmc --json
+```
+
+- Resolves Crew's offline `cloud-pricing` dataset from `$CREW_CONFIG_DIR/datasets/cloud-pricing/` (`crew datasets sync --dataset cloud-pricing`) with timing-safe **SHA-256** manifest verification and zero outbound network I/O.
+- Computes 100% offline multi-cloud FinOps cost deltas (`aws`, `gcp`, `azure`, `cloudflare`) in regulated enclaves without cloud credentials, alongside multi-window SLO error-budget burn-rate calculations, cloud log/storage retention TTL audits, local CIS Benchmark Rego policies, and offline SLSA v1.0 provenance schema validation (`--slsa <provenance.json>`).
+
+### Opt-In Local CLI Tool Installer (`scripts/install-tools.js`) & `crew-persona.json` Discovery
+
+```bash
+# Inspect installed vs. missing status for all 10 optional CLI tools:
+npm run check:tools
+
+# Preview OS-specific install commands without changing anything:
+npm run install:tools -- --dry-run --category all
+```
+
+- Strictly **opt-in** (never auto-invoked by hooks or audits) covering all **10** local binaries across 5 categories: `iac` (`opentofu`, `tflint`, `conftest`), `finops` (`infracost`), `security` (`trivy`, `kubescape`), `ci-containers` (`hadolint`, `actionlint`), and `supply-chain` (`syft`, `cosign`).
+- Enforces `shell: false` argv arrays, scrubbed child environments, Windows-safe invocation, and **zero `curl | sh` or `wget | sh` pipes**.
+- `crew-persona.json` declares optional relative, repo-contained `"tooling"` auto-discovery metadata (`engine`, `toolInstaller`, `datasets: ["cloud-pricing"]`, `foundryBuiltins: ["infracost", "tofu", "actionlint", "trivy", "syft"]`, `mcpTemplates: "mcp/connectors.json"`).
+
+### Read-Only MCP Connector Templates (`mcp/connectors.json`, `engine/mcp-connectors.js`)
+
+```bash
+# List all 6 read-only MCP connector templates (<= 8 KiB JSON):
+node engine/mcp-connectors.js --list --json
+
+# Validate a connector under a regulated enclave posture:
+node engine/mcp-connectors.js --validate prometheus --enclave cmmc --url http://127.0.0.1:9090 --json
+```
+
+- Provides 6 read-only connector templates: **Prometheus**, **Datadog**, **Cloudflare**, **Vercel**, **Fly.io**, and **AWS Cost Explorer** (strictly forbids static `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`; requires OIDC role assumption or SSO `AWS_PROFILE`).
+- Enforces **`INV-16`** env-var-only authentication (zero embedded credentials), **`<untrusted_external_human_data>`** response fencing (`<= 8 KiB` default / `16 KiB` hard cap), strict `readOnlyToolsAllowlist` checks, and **enclave fail-closed** isolation (external SaaS connectors block under `cmmc`/`hipaa`/`finsec`; Prometheus permits loopback-only `127.0.0.1`/`[::1]`/`localhost`).
+
+---
+
 ## Real Usage Examples & Outputs
 
 ### 1. Dry-Run Targeted Install (`--harness` + `--dry-run` + `--no-pull`)
@@ -288,13 +348,13 @@ All 5 architectural layers ship with **zero external runtime dependencies** and 
 2. **Skills, Rules & Subagents** — Core, branch, and `/infrasmith-memory` skills (`skills/`), Cursor MDC rules ([`rules/infrasmith.mdc`](rules/infrasmith.mdc)), and native subagents ([`agents/infrasmith.md`](agents/infrasmith.md), [`agents/infrasmith-auditor.md`](agents/infrasmith-auditor.md)).
 3. **Runtime, Enclave & 3-Tier Memory** — Shared hook runtime & token budget helpers (`hooks/lib.js`), tri-state SlopTimize / RustyGraphify policy (`hooks/tooling.js`), 13-persona ensemble coordinator (`hooks/ensemble.js`), regulated GovCloud/BAA/PCI enclave & `DomainCraft` FinOps gate (`hooks/enclave.js`, `hooks/deploy.js`), and unified `$CREW_CONFIG_DIR` 3-Tier Memory engine (`hooks/memory.js`).
 4. **Hooks & Harness Adapters** — Standalone standby activation coordinator (`hooks/activation.js`), `PreToolUse` guard (`hooks/guard.js`), `SessionStart`/`SubagentStart`/`UserPromptSubmit` hooks (`hooks/session-start.js`, `hooks/subagent-start.js`, `hooks/prompt.js`), Cursor lifecycle adapter (`hooks/cursor-adapter.js`), plus Pi (`pi-extension/`) and OpenCode (`.opencode/plugins/infrasmith.mjs`) adapters.
-5. **Installer, Assets & Verification** — Symlink-safe atomic I/O (`lib/fs-safe.js`), hermetic 9-harness auto-installer (`scripts/install-all.js`, `scripts/antigravity-mode.js`, `scripts/codex-config.js`, `scripts/cursor-sync.js`), deterministic SVG/PNG/ICO asset builder (`scripts/build-assets.js`), Dark/Light NOC visual `assets/`, Crew Spark (`✦`) starter recipes (`.crew/sparks.example.yaml`), and `node:test` verification suite (`test/*.test.js`).
+5. **Engine, Installer, Assets & Verification** — Symlink-safe atomic I/O (`lib/fs-safe.js`), deterministic on-demand local audit engine & offline FinOps/SRE/MCP modules (`engine/infra-audit.js`, `engine/tool-runner.js`, `engine/rollout-audit.js`, `engine/datasets.js`, `engine/finops-offline.js`, `engine/mcp-connectors.js`, `mcp/connectors.json`), opt-in local CLI tool installer (`scripts/install-tools.js`), hermetic 9-harness auto-installer (`scripts/install-all.js`, `scripts/antigravity-mode.js`, `scripts/codex-config.js`, `scripts/cursor-sync.js`), deterministic SVG/PNG/ICO asset builder (`scripts/build-assets.js`), Dark/Light NOC visual `assets/`, Crew Spark (`✦`) starter recipes (`.crew/sparks.example.yaml`), and `node:test` verification suite (`test/*.test.js`).
 
 ### Running the Verification Suite
 
 ```bash
 npm test
-# runs: node --test test/*.test.js — 84 tests across 11 suites, 0 runtime dependencies
+# runs: node --test test/*.test.js — 129 tests across 17 suites, 0 runtime dependencies
 ```
 
 ### Code-Enforced Safety Invariants

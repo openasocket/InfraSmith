@@ -96,7 +96,7 @@ On a **fresh install** where the CLI binary is detected on `PATH` but the harnes
 During non-dry-run syncs, `scripts/install-all.js` registers InfraSmith with the local Crew Universe registry under `$CREW_CONFIG_DIR` (defaults to `~/.config/crew`):
 
 1. **Persona Descriptor:** Atomically writes `$CREW_CONFIG_DIR/registry/personas/infrasmith.json` (mode `0600`, LF-only, `< 32 KiB`, symlink-checked).
-   - Repo-root `crew-persona.json` retains `"installerTargets"` for multi-harness dispatch.
+   - Repo-root `crew-persona.json` retains `"installerTargets"` for multi-harness dispatch and declares optional relative, repo-contained `"tooling"` auto-discovery metadata (`"engine": "engine/infra-audit.js"`, `"toolInstaller": "scripts/install-tools.js"`, `"datasets": ["cloud-pricing"]`, `"foundryBuiltins": ["infracost", "tofu", "actionlint", "trivy", "syft"]`, `"mcpTemplates": "mcp/connectors.json"`).
    - The drop-in descriptor in `$CREW_CONFIG_DIR/registry/personas/infrasmith.json` **strips `"installerTargets"`** so strict Rust `serde(deny_unknown_fields)` consumers deserialize it without error.
    - Sibling persona descriptors in `$CREW_CONFIG_DIR/registry/personas/` are never modified.
 2. **Presence Audit Log:** Appends a single-line, LF-only, `< 4096`-byte JSONL record (`event: "installed"`) to `$CREW_CONFIG_DIR/registry/presence.jsonl`.
@@ -132,6 +132,73 @@ Antigravity CLI `>= 1.5.17` bills custom plugin agents and `define_subagent` at 
   - Restores `agents.disabled/` back to `agents/` (preserving freshly synced `agents/` and removing stale `agents.disabled/` when both exist).
   - Restores `"agents": "./agents"` in installed `~/.gemini/config/plugins/infrasmith/plugin.json` and `~/.gemini/config/plugins/infrasmith/.cursor-plugin/plugin.json`.
   - Removes the `crew-antigravity-1x` block from `~/.gemini/GEMINI.md`.
+
+---
+
+## Opt-In Local CLI Tool Installer, Audit Engine, Offline Dataset & MCP Templates
+
+InfraSmith keeps **0 standby bytes** on ordinary prompts and **never** auto-installs third-party binaries during hooks or audits. All local tooling is strictly opt-in and runs on demand:
+
+### 1. Opt-In Local CLI Tool Installer (`scripts/install-tools.js`)
+
+```bash
+# Check installed vs. missing status for all 10 optional CLI binaries:
+npm run check:tools
+# (equivalent: node scripts/install-tools.js --check)
+
+# Preview OS-specific install commands without modifying the system:
+npm run install:tools -- --dry-run --category all
+
+# Install a specific category or tool list interactively:
+node scripts/install-tools.js --category iac,security
+node scripts/install-tools.js --tools opentofu,trivy,actionlint
+```
+
+- Covers all **10** local binaries across 5 categories: `iac` (`opentofu`, `tflint`, `conftest`), `finops` (`infracost`), `security` (`trivy`, `kubescape`), `ci-containers` (`hadolint`, `actionlint`), and `supply-chain` (`syft`, `cosign`).
+- Supports `--check`/`--list`, `--dry-run`, `--category <csv>`, `--tools <csv>`, `--platform <darwin|linux|win32>`, `--no-sudo`, `--fail-fast`, and `--json`.
+- Enforces `shell: false` argv arrays, scrubbed child environments, Windows-safe invocation, and **zero `curl | sh` or `wget | sh` pipes**.
+
+### 2. Local Deterministic Audit Engine (`engine/infra-audit.js`)
+
+```bash
+# Inspect detected analyzers and offline dataset readiness (<= 8 KiB JSON):
+npm run audit:infra -- --doctor --json
+
+# Run read-only IaC, supply-chain, worktree, state-lock & Gate 2 checks:
+npm run audit:infra -- --target . --json
+
+# Run Gate 2 rollout/probe/rollback & expand/contract SQL migration checks only:
+node engine/infra-audit.js --target . --checks rollout,migrations --json
+```
+
+- Invokes up to **7 read-only external analyzers** (`opentofu`/`terraform`, `infracost`, `tflint`, `trivy`, `conftest` + local CIS Rego, `hadolint`, `actionlint`) plus built-in offline checks (GitHub Actions commit-SHA pinning & `permissions`, `CREW_PORT_BASE`/`CREW_DB_PATH`/`CREW_TMP_DIR` worktree isolation, Terraform/OpenTofu remote state locks, and Gate 2 rollout/probe/rollback & expand/contract migration auditing).
+- Caps JSON summaries at `<= 8 KiB` on stdout and writes full raw reports atomically to `.local/` or `--out <dir>`.
+
+### 3. Crew Offline `cloud-pricing` Dataset (`$CREW_CONFIG_DIR/datasets/cloud-pricing/`)
+
+```bash
+# When online, populate Crew's offline dataset once:
+crew datasets sync --dataset cloud-pricing
+
+# Run 100% offline FinOps cost deltas, SLO burn-rate & log/storage TTL audits (zero cloud credentials):
+node engine/infra-audit.js --plan tfplan.json --offline-finops --slo-budget --enclave cmmc --json
+```
+
+- Verified locally via timing-safe **SHA-256** manifest checks (`engine/datasets.js`) with zero outbound network I/O.
+- Supplies offline multi-cloud pricing (`aws`, `gcp`, `azure`, `cloudflare`), multi-window SLO error-budget burn-rate and log/storage retention TTL audits (`engine/finops-offline.js`), local CIS Benchmark Rego policies, and offline SLSA v1.0 provenance schema validation (`--slsa <provenance.json>`).
+
+### 4. Read-Only MCP Connector Templates (`mcp/connectors.json`)
+
+```bash
+# List all 6 read-only connector templates (<= 8 KiB JSON):
+node engine/mcp-connectors.js --list --json
+
+# Validate a connector under a regulated enclave posture:
+node engine/mcp-connectors.js --validate prometheus --enclave cmmc --url http://127.0.0.1:9090 --json
+```
+
+- Includes read-only templates for **Prometheus**, **Datadog**, **Cloudflare**, **Vercel**, **Fly.io**, and **AWS Cost Explorer** (forbids static `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`; requires OIDC role assumption or SSO `AWS_PROFILE`).
+- Enforces **`INV-16`** env-var-only authentication (configure read-only tokens in your local secret manager; never commit secrets into `mcp/connectors.json`), **`<untrusted_external_human_data>`** response fencing (`<= 8 KiB` default / `16 KiB` hard cap), and **enclave fail-closed** blocking (external SaaS connectors block under `cmmc`/`hipaa`/`finsec`; Prometheus permits loopback-only endpoints).
 
 ---
 
@@ -200,9 +267,14 @@ When installed standalone (outside an explicit Crew Studio orchestrator), InfraS
 ## Verifying Your Installation
 
 ```bash
-# Run the full zero-dependency test suite (84 tests across 11 suites):
+# Run the full zero-dependency test suite (17 suites):
 npm test
 
-# Preview a completely isolated dry-run in JSON:
+# Preview a completely isolated 9-harness dry-run in JSON:
 node scripts/install-all.js --dry-run --no-pull --json
+
+# Verify local audit engine, optional CLI tools, and read-only MCP templates:
+node engine/infra-audit.js --doctor --json
+npm run check:tools -- --json
+node engine/mcp-connectors.js --list --json
 ```

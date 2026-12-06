@@ -22,7 +22,7 @@ InfraSmith/
 ├── SPEC.md                                 # This engineering specification
 ├── LICENSE                                 # MIT License (InfraSmith Contributors, 2026)
 ├── package.json                            # Zero-dependency Node >=18 package ("name": "infrasmith", "version": "0.1.9")
-├── crew-persona.json                       # Self-describing Crew persona descriptor (pipelinePriority: 70, installerTargets)
+├── crew-persona.json                       # Self-describing Crew persona descriptor (pipelinePriority: 70, installerTargets, tooling)
 ├── favicon.ico                             # Valid 4-byte ICO header root favicon
 ├── .infrasmith.json                        # Censored single-owner store (shared in Git by default)
 ├── plugin.json                             # Root manifest (Antigravity CLI & generic hosts; NO "hooks" key)
@@ -86,6 +86,15 @@ InfraSmith/
 │       └── agents/openai.yaml              # OpenAI Codex skill metadata (allow_implicit_invocation: false)
 ├── lib/
 │   └── fs-safe.js                          # Symlink-safe bounded reads, plain-object JSON, O_CREAT|O_EXCL|O_NOFOLLOW atomic writes & POSIX X_OK
+├── engine/
+│   ├── tool-runner.js                      # Read-only CLI subprocess wrapper (shell: false, scrubbed env, 10-tool catalog, Windows-safe)
+│   ├── infra-audit.js                      # Deterministic local IaC/supply-chain/worktree/state-lock/Gate-2 audit engine (<= 8 KiB JSON)
+│   ├── rollout-audit.js                    # Gate 2 offline manifest rollout/probe/rollback & expand/contract SQL migration auditor
+│   ├── datasets.js                         # SHA-256-verified offline resolver for $CREW_CONFIG_DIR/datasets/cloud-pricing/
+│   ├── finops-offline.js                   # Offline multi-cloud FinOps deltas, multi-window SLO burn rates, TTL audits & SLSA v1.0 checks
+│   └── mcp-connectors.js                   # Read-only MCP connector validator & CLI (INV-16 env-var auth, fencing, enclave fail-closed)
+├── mcp/
+│   └── connectors.json                     # Read-only MCP templates (Prometheus, Datadog, Cloudflare, Vercel, Fly.io, AWS Cost Explorer)
 ├── hooks/
 │   ├── claude-hooks.json                   # Claude Code hooks: SessionStart, SubagentStart, UserPromptSubmit, PreToolUse (hooks/hooks.json MUST NOT exist)
 │   ├── cursor-hooks.json                   # Cursor hooks: sessionStart, subagentStart, beforeSubmitPrompt, preToolUse
@@ -103,6 +112,7 @@ InfraSmith/
 │   └── prompt.js                           # UserPromptSubmit parser (/infrasmith, /zack, /zoe, /ops, /crew, /infrasmith-memory, enclave, cap, share)
 ├── scripts/
 │   ├── install-all.js                      # Hermetic 9-harness installer (RT-GATE-10 shell:false, safe .cmd shim, Grok TOML merge, cache pruning)
+│   ├── install-tools.js                    # Opt-in cross-platform CLI installer for 10 audit tools (shell:false, scrubbed env, zero curl|sh)
 │   ├── antigravity-mode.js                 # Antigravity 1x skills (default, agents/ -> agents.disabled/) vs 4x agents mode switcher
 │   ├── codex-config.js                     # Codex legacy multi_agent -> agents.enabled TOML migrator via codex app-server
 │   ├── cursor-sync.js                      # Cross-platform Cursor plugin/rules/skills/agents sync & idempotent ~/.cursor/hooks.json merger
@@ -148,14 +158,20 @@ InfraSmith/
     ├── activation.test.js                  # Standalone silent standby, one-shot, /crew on, disable-model-invocation tests
     ├── antigravity-mode.test.js            # Antigravity 1x skills vs 4x agents mode and ~/.gemini/GEMINI.md rule tests
     ├── assets-xml.test.js                  # SVG XML well-formedness, comment safety & atomic build-assets tests
+    ├── context-cost.test.js                # Skill/agent byte budgets (<= 24 KiB), description <= 140B, standby 0-byte & hygiene guardrails
     ├── cursor.test.js                      # Cursor manifest, .mdc rule, cursor-adapter, cursor-sync & hardening tests
+    ├── datasets-finops.test.js             # SHA-256 cloud-pricing dataset resolver, offline FinOps deltas, SLO burn-rate, TTL & SLSA tests
     ├── graph-navigation.test.js            # SlopTimize & RustyGraphify lazy-load policy, CLI flags & zero-bloat tests
     ├── hardening.test.js                   # lib/fs-safe, Grok TOML parser, Windows shims, codex-config & isolation tests
     ├── hooks-hardening.test.js             # Atomic hook writers, symlink refusal, zero Math.random, O_NOFOLLOW bounded reads, X_OK & PATHEXT
     ├── hooks.test.js                       # Unit & integration tests for guard, deploy, prompt, enclave, ensemble & <=1100-tok SessionStart budget
+    ├── infra-audit.test.js                 # Local deterministic audit engine, 7 analyzers, GHA SHA/permissions, worktree & state-lock tests
+    ├── install-tools.test.js               # Opt-in 10-tool installer (--check, --dry-run, shell:false, scrubbed env, zero curl|sh) tests
+    ├── mcp-connectors.test.js              # Read-only MCP connector templates, INV-16 env-var auth, fencing & enclave fail-closed tests
     ├── memory.test.js                      # Unified $CREW_CONFIG_DIR 3-Tier Memory, Compartment Wall, Anti-Poisoning & GRPO tests
     ├── portable.test.js                    # 9-harness parity, layout, AGENTS.md === SKILL.md, hygiene & ESM adapter tests
-    └── registry.test.js                    # crew-persona.json schema, drop-in registry discovery, anti-hijack & --harness tests
+    ├── registry.test.js                    # crew-persona.json schema (incl. tooling), drop-in registry discovery, anti-hijack & --harness tests
+    └── rollout-audit.test.js               # Gate 2 manifest rollout/probe/rollback & expand/contract SQL/schema migration auditor tests
 ```
 
 > **Hook-Split Parity Invariant:** `hooks/hooks.json` and `skills/plugin.json` MUST NOT exist. Only `.claude-plugin/plugin.json` references `["./hooks/claude-hooks.json"]`, and `.cursor-plugin/plugin.json` references `"./hooks/cursor-hooks.json"`. `plugin.json`, `.codex-plugin/plugin.json`, `.github/plugin/plugin.json`, and `gemini-extension.json` MUST NOT contain a `"hooks"` key.
@@ -301,12 +317,30 @@ Every JSONL line is scrubbed via `SENSITIVE_TEXT`, terminated with LF (`\n`, zer
   - Supports CLI flags `--harness`/`--harnesses`, `--dry-run`, `--json`, `--no-pull` (default) / `--pull` (opt-in `ff-only` on clean `main` with `origin`), `--sloptimize[=auto|enabled|disabled]` / `--no-sloptimize`, `--graph-nav[=auto|enabled|disabled]` / `--no-graph-nav`, and `--antigravity-mode=skills|agents` (`--antigravity-skills` / `--antigravity-agents`, defaulting to 1× `skills` mode via `scripts/antigravity-mode.js`).
   - Integrates Cursor sync (`scripts/cursor-sync.js`: plugin, `.mdc` rules, skills, agents, and idempotent `~/.cursor/hooks.json` merge), Codex legacy `multi_agent` config migration (`scripts/codex-config.js`), superseded cache-version pruning (Claude Code, OpenAI Codex, Grok CLI), per-harness error isolation (`runHarnessIsolated`), tooling policy persistence (`$CREW_CONFIG_DIR/agents/infrasmith/config.json`), and drop-in presence registration (`$CREW_CONFIG_DIR/registry/personas/infrasmith.json` with `installerTargets` stripped + `< 4096`-byte LF-only `presence.jsonl`).
 
+### 5.5 On-Demand Audit Engine, Offline `cloud-pricing` Dataset, Opt-In CLI Installer & Read-Only MCP Templates
+
+All local engine, dataset, CLI installer, and MCP modules execute strictly **on demand** with **zero runtime dependencies**, **zero standby bytes** in hooks, and strict `lib/fs-safe.js` containment:
+
+- **Local Deterministic Audit Engine (`engine/infra-audit.js`, `engine/tool-runner.js`, `engine/rollout-audit.js`):**
+  - Exposed via `npm run audit:infra` / `node engine/infra-audit.js` / `infrasmith-audit`.
+  - Runs 7 read-only external analyzers (`opentofu`/`terraform`, `infracost`, `tflint`, `trivy`, `conftest` + local CIS Rego, `hadolint`, `actionlint`) via `shell: false` argv arrays and scrubbed child env, plus built-in offline checks for GitHub Actions commit-SHA pinning & least-privilege `permissions`, worktree isolation (`CREW_PORT_BASE`/`CREW_DB_PATH`/`CREW_TMP_DIR`), Terraform/OpenTofu remote state locks, and **Gate 2** (`Observable-or-Rollback`) manifest rollout/probe/rollback & expand/contract SQL/schema migration auditing (`INV-LLM-06`).
+  - Caps stdout JSON summaries at `<= 8192` bytes (`--json`, `--max-bytes`) and atomically spills full raw reports to `.local/` or `--out <dir>`.
+- **Offline `cloud-pricing` Dataset & FinOps/SRE Engine (`engine/datasets.js`, `engine/finops-offline.js`):**
+  - Resolves `$CREW_CONFIG_DIR/datasets/cloud-pricing/current.json` -> `<version>/manifest.json` with timing-safe **SHA-256** verification, symlink rejection, and zero outbound network I/O.
+  - Computes 100% offline multi-cloud FinOps cost deltas (`aws`, `gcp`, `azure`, `cloudflare`) from Terraform plans (`--plan <tfplan.json> --offline-finops`) in regulated enclaves with zero cloud credentials, plus multi-window SLO error-budget burn-rate calculations (`--slo-budget`), cloud log/storage retention TTL audits, local CIS Rego policy paths, and offline SLSA v1.0 provenance schema validation (`--slsa <provenance.json>`).
+- **Opt-In Local CLI Tool Installer (`scripts/install-tools.js`) & `crew-persona.json` `"tooling"` Discovery:**
+  - Exposed via `npm run check:tools`, `npm run install:tools -- --dry-run`, `node scripts/install-tools.js`, and `infrasmith-install-tools`. Strictly opt-in (never auto-invoked by hooks or audits) for all 10 tools (`opentofu`, `infracost`, `tflint`, `trivy`, `conftest`, `kubescape`, `hadolint`, `actionlint`, `syft`, `cosign`) using `shell: false`, scrubbed child env, Windows-safe invocation, and zero `curl | sh` / `wget | sh` pipes.
+  - `crew-persona.json` declares optional relative, repo-contained `"tooling"` auto-discovery metadata (`engine: "engine/infra-audit.js"`, `toolInstaller: "scripts/install-tools.js"`, `datasets: ["cloud-pricing"]`, `foundryBuiltins: ["infracost", "tofu", "actionlint", "trivy", "syft"]`, `mcpTemplates: "mcp/connectors.json"`).
+- **Read-Only MCP Connector Templates (`mcp/connectors.json`, `engine/mcp-connectors.js`):**
+  - Defines 6 read-only templates (`prometheus`, `datadog`, `cloudflare`, `vercel`, `fly`, `aws-cost-explorer`) validated by `node engine/mcp-connectors.js --list|--validate <id> [--enclave <posture>] --json`.
+  - Enforces `INV-16` env-var-only authentication (forbidding static `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`), `readOnlyToolsAllowlist`, `<untrusted_external_human_data>` response fencing (`<= 8 KiB` default / `16 KiB` hard cap), and enclave fail-closed blocking (external SaaS connectors block under `cmmc`/`hipaa`/`finsec`; `prometheus` permits loopback-only `127.0.0.1`/`[::1]`/`localhost`).
+
 ---
 
 ## 6. Verification & Acceptance Criteria
 
-1. `npm test` executes all 11 test suites (`node --test test/*.test.js`) with zero external dependencies and 100% pass rate inside ephemeral temp sandboxes with isolated `CREW_CONFIG_DIR`.
-2. `AGENTS.md` (`<= 110` lines) matches `skills/infrasmith/SKILL.md` body after YAML frontmatter identically, and every `skills/*/SKILL.md` declares `disable-model-invocation: true`.
+1. `npm test` executes all 17 test suites (`node --test test/*.test.js`) with zero external dependencies and 100% pass rate inside ephemeral temp sandboxes with isolated `CREW_CONFIG_DIR`.
+2. `AGENTS.md` (`<= 110` lines) matches `skills/infrasmith/SKILL.md` body after YAML frontmatter identically; every `skills/*/SKILL.md` declares a single-line `description <= 140` UTF-8 bytes and `disable-model-invocation: true`, sibling `agents/openai.yaml` sets `allow_implicit_invocation: false`, and every file in `skills/`, `agents/`, `rules/`, and `AGENTS.md` stays `<= 24576` bytes with zero inline `.json`/`.csv` dataset blobs.
 3. Exact Canonical Pitch String parity holds across `package.json` and all 9-harness JSON manifests (including `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json`); `hooks/hooks.json` and `skills/plugin.json` do not exist.
 4. Standalone mode defaults to 0-byte silent standby, and active empty-workspace `SessionStart` context stays `<= 1100` estimated tokens.
 5. Zero tracked files contain local OS home paths, local workspace directory names, or raw secrets.
