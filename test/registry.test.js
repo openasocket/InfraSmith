@@ -90,6 +90,44 @@ test('registry (a): crew-persona.json matches locked §4.5 schema, package.json 
     format: 'csv',
     harnesses: ['claude', 'codex', 'copilot', 'grok', 'antigravity', 'gemini', 'pi', 'opencode', 'cursor'],
   });
+  assert.ok(
+    manifest.tooling && typeof manifest.tooling === 'object' && !Array.isArray(manifest.tooling),
+    'crew-persona.json must declare tooling metadata object'
+  );
+  assert.deepEqual(Object.keys(manifest.tooling).sort(), [
+    'datasets',
+    'engine',
+    'foundryBuiltins',
+    'mcpTemplates',
+    'toolInstaller',
+  ]);
+  assert.deepEqual(manifest.tooling, {
+    engine: 'engine/infra-audit.js',
+    toolInstaller: 'scripts/install-tools.js',
+    datasets: ['cloud-pricing'],
+    foundryBuiltins: ['infracost', 'tofu', 'actionlint', 'trivy', 'syft'],
+    mcpTemplates: 'mcp/connectors.json',
+  });
+  for (const [key, relPath] of [
+    ['engine', manifest.tooling.engine],
+    ['toolInstaller', manifest.tooling.toolInstaller],
+    ['mcpTemplates', manifest.tooling.mcpTemplates],
+  ]) {
+    assert.equal(typeof relPath, 'string', `tooling.${key} must be a string`);
+    assert.ok(relPath.length > 0, `tooling.${key} must be non-empty`);
+    assert.equal(path.isAbsolute(relPath), false, `tooling.${key} must be relative`);
+    assert.equal(relPath.startsWith('~'), false, `tooling.${key} must not use tilde home expansion`);
+    assert.equal(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(relPath), false, `tooling.${key} must not be a URL`);
+    assert.equal(relPath.includes('\\'), false, `tooling.${key} must use POSIX forward slashes`);
+    assert.equal(relPath.split('/').includes('..'), false, `tooling.${key} must not traverse via ..`);
+    const resolved = path.resolve(ROOT, relPath);
+    const relativeToRoot = path.relative(ROOT, resolved);
+    assert.ok(
+      relativeToRoot && !relativeToRoot.startsWith('..') && !path.isAbsolute(relativeToRoot),
+      `tooling.${key} must resolve inside repository root`
+    );
+    assert.equal(fs.existsSync(resolved), true, `tooling.${key} target must exist on disk: ${relPath}`);
+  }
 
   const validated = ensemble.validatePersonaDescriptor(manifest, raw);
   assert.equal(validated.ok, true);
@@ -98,6 +136,7 @@ test('registry (a): crew-persona.json matches locked §4.5 schema, package.json 
 
   const installerValidated = installer.readAndValidatePersonaManifest(ROOT);
   assert.equal(installerValidated.id, 'infrasmith');
+  assert.deepEqual(installerValidated.tooling, manifest.tooling);
 });
 
 // ============================================================================
