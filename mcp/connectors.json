@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "policy": {
+    "authMode": "env-var-only",
+    "readOnly": true,
+    "maxResponseBytes": 8192,
+    "hardCapBytes": 16384,
+    "fencingTag": "untrusted_external_human_data",
+    "enclaveRule": "External SaaS connectors fail closed under regulated enclaves (cmmc, hipaa, finsec); prometheus permits loopback-only endpoints (127.0.0.1, [::1], localhost)."
+  },
+  "connectors": {
+    "prometheus": {
+      "id": "prometheus",
+      "name": "Prometheus (Read-Only)",
+      "category": "observability",
+      "description": "Read-only PromQL instant/range queries, active alerts, scrape targets, and recording/alerting rules.",
+      "readOnly": true,
+      "authMode": "env-var-only",
+      "enclaveAllowed": "loopback-only",
+      "requiredEnvVars": [
+        "PROMETHEUS_URL"
+      ],
+      "optionalEnvVars": [
+        "PROMETHEUS_BEARER_TOKEN"
+      ],
+      "maxResponseBytes": 8192,
+      "hardCapBytes": 16384,
+      "readOnlyToolsAllowlist": [
+        "query",
+        "query_range",
+        "get_alerts",
+        "get_targets",
+        "get_rules",
+        "list_metrics",
+        "get_series",
+        "get_metadata"
+      ],
+      "notes": "Permitted in regulated enclaves only when PROMETHEUS_URL resolves to loopback (127.0.0.1, [::1], or localhost). Never embed bearer tokens in config files."
+    },
+    "datadog": {
+      "id": "datadog",
+      "name": "Datadog (Read-Only)",
+      "category": "observability",
+      "description": "Read-only metrics queries, monitor status, SLO budgets, and log search.",
+      "readOnly": true,
+      "authMode": "env-var-only",
+      "enclaveAllowed": false,
+      "requiredEnvVars": [
+        "DD_API_KEY",
+        "DD_APP_KEY"
+      ],
+      "optionalEnvVars": [
+        "DD_SITE"
+      ],
+      "maxResponseBytes": 8192,
+      "hardCapBytes": 16384,
+      "readOnlyToolsAllowlist": [
+        "query_metrics",
+        "list_monitors",
+        "get_monitor",
+        "list_slos",
+        "get_slo",
+        "search_logs",
+        "list_dashboards",
+        "get_incident"
+      ],
+      "notes": "External SaaS connector; fails closed under regulated enclaves (cmmc, hipaa, finsec). Scope DD_APP_KEY strictly to read-only permissions."
+    },
+    "cloudflare": {
+      "id": "cloudflare",
+      "name": "Cloudflare (Read-Only)",
+      "category": "edge-network",
+      "description": "Read-only DNS records, WAF security events, Workers analytics, and zone metadata.",
+      "readOnly": true,
+      "authMode": "env-var-only",
+      "enclaveAllowed": false,
+      "requiredEnvVars": [
+        "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_ACCOUNT_ID"
+      ],
+      "optionalEnvVars": [
+        "CLOUDFLARE_ZONE_ID"
+      ],
+      "maxResponseBytes": 8192,
+      "hardCapBytes": 16384,
+      "readOnlyToolsAllowlist": [
+        "list_zones",
+        "get_zone",
+        "list_dns_records",
+        "get_waf_events",
+        "get_workers_analytics",
+        "list_workers",
+        "get_zone_analytics"
+      ],
+      "notes": "External SaaS connector; fails closed under regulated enclaves (cmmc, hipaa, finsec). Use a scoped read-only API token with zero DNS/WAF/Workers write scopes."
+    },
+    "vercel": {
+      "id": "vercel",
+      "name": "Vercel (Read-Only)",
+      "category": "paas",
+      "description": "Read-only deployment listings, project metadata, build/runtime logs, and environment variable names (never secret values).",
+      "readOnly": true,
+      "authMode": "env-var-only",
+      "enclaveAllowed": false,
+      "requiredEnvVars": [
+        "VERCEL_TOKEN"
+      ],
+      "optionalEnvVars": [
+        "VERCEL_TEAM_ID"
+      ],
+      "maxResponseBytes": 8192,
+      "hardCapBytes": 16384,
+      "readOnlyToolsAllowlist": [
+        "list_deployments",
+        "get_deployment",
+        "list_projects",
+        "get_project",
+        "get_deployment_logs",
+        "list_env_names"
+      ],
+      "notes": "External SaaS connector; fails closed under regulated enclaves (cmmc, hipaa, finsec). Only env variable names are exposed; secret values and deploy/mutate scopes are forbidden."
+    },
+    "fly": {
+      "id": "fly",
+      "name": "Fly.io (Read-Only)",
+      "category": "paas",
+      "description": "Read-only Fly apps, machine inventory, health status, and runtime metrics.",
+      "readOnly": true,
+      "authMode": "env-var-only",
+      "enclaveAllowed": false,
+      "requiredEnvVars": [
+        "FLY_API_TOKEN"
+      ],
+      "optionalEnvVars": [
+        "FLY_ORG"
+      ],
+      "maxResponseBytes": 8192,
+      "hardCapBytes": 16384,
+      "readOnlyToolsAllowlist": [
+        "list_apps",
+        "get_app_status",
+        "list_machines",
+        "get_machine_status",
+        "get_app_metrics",
+        "get_app_logs"
+      ],
+      "notes": "External SaaS connector; fails closed under regulated enclaves (cmmc, hipaa, finsec). Use a read-only Fly deploy/org token with zero machine mutation or app deploy scopes."
+    },
+    "aws-cost-explorer": {
+      "id": "aws-cost-explorer",
+      "name": "AWS Cost Explorer (Read-Only)",
+      "category": "finops",
+      "description": "Read-only AWS Cost Explorer usage, forecasts, cost anomalies, and budget status.",
+      "readOnly": true,
+      "authMode": "env-var-only",
+      "enclaveAllowed": false,
+      "requiredEnvVars": [
+        "AWS_REGION"
+      ],
+      "optionalEnvVars": [
+        "AWS_PROFILE",
+        "AWS_ROLE_ARN",
+        "AWS_WEB_IDENTITY_TOKEN_FILE"
+      ],
+      "forbiddenEnvVars": [
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY"
+      ],
+      "maxResponseBytes": 8192,
+      "hardCapBytes": 16384,
+      "readOnlyToolsAllowlist": [
+        "get_cost_and_usage",
+        "get_cost_forecast",
+        "get_anomalies",
+        "describe_budgets"
+      ],
+      "notes": "Static long-lived AWS IAM access keys (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY) are strictly forbidden. Authenticate via OIDC role assumption (AWS_ROLE_ARN + AWS_WEB_IDENTITY_TOKEN_FILE) or short-lived SSO AWS_PROFILE. Fails closed under regulated enclaves (cmmc, hipaa, finsec)."
+    }
+  }
+}
