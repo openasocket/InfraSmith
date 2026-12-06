@@ -397,7 +397,7 @@ npm run build:assets
 
 ## License & Crew Universe
 
-- **License:** [MIT](./LICENSE)
+- **License:** AGPL-3.0-only — see [LICENSE](./LICENSE). Commercial dual-licensing for proprietary or closed-source use is available via [thecrewis.here](https://thecrewis.here).
 - **Crew Universe:** [thecrewis.here](https://thecrewis.here)
 - **InfraSmith Persona Page:** [thecrewis.here/infrasmith](https://thecrewis.here/infrasmith)
 - **Source Repository:** [github.com/openasocket/InfraSmith](https://github.com/openasocket/InfraSmith)
