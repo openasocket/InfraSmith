@@ -42,28 +42,33 @@ const CONTROL_CHARS_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0080-\u009f]/g;
 const UNTRUSTED_FENCE_TAG_RE =
   /[<\uFF1C\uFE64\u27E8\u3008\u2329\u2039\u00AB]\s*(?:[/\\\uFF0F\u2215\u2044\u29F8\uFF3C\u29F5\u29F9\uFE68]\s*)?untrusted_[a-z0-9_]*data\b[^>\uFF1E\uFE65\u27E9\u3009\u232A\u203A\u00BB\n]*(?:[>\uFF1E\uFE65\u27E9\u3009\u232A\u203A\u00BB])?/gi;
 
+const MAX_CONFIG_WALK_DEPTH = 32;
+const MAX_CONFIG_WALK_NODES = 10000;
+const MAX_BASE64_CANDIDATES = 64;
+const MAX_PRE_FENCE_SCAN_CHARS = 128 * 1024;
+
 // Neutralizes HTML-entity-encoded untrusted fence tags (e.g. &lt;/untrusted_external_human_data&gt;,
 // &#60;&#47;untrusted_external_human_data&#62;, &#x3c;&#x2f;..., &lt;&sol;...).
 const HTML_ENTITY_FENCE_TAG_RE =
-  /(?:&lt;|&#0*60;?|&#x0*3c;?|[<\uFF1C\uFE64\u27E8\u3008\u2329])\s*(?:\/|\\|&sol;|&bsol;|&#0*47;?|&#x0*2f;?|&#0*92;?|&#x0*5c;?|[\uFF0F\u2215\u2044\u29F8\uFF3C\u29F5\u29F9\uFE68])?\s*untrusted_[a-z0-9_]*data\b[^>\n]*(?:&gt;|&#0*62;?|&#x0*3e;?|[>\uFF1E\uFE65\u27E9\u3009\u232A])?/gi;
+  /(?:&lt;|&#0{0,8}60;?|&#x0{0,8}3c;?|[<\uFF1C\uFE64\u27E8\u3008\u2329])\s*(?:(?:\/|\\|&sol;|&bsol;|&#0{0,8}47;?|&#x0{0,8}2f;?|&#0{0,8}92;?|&#x0{0,8}5c;?|[\uFF0F\u2215\u2044\u29F8\uFF3C\u29F5\u29F9\uFE68])\s*)?untrusted_[a-z0-9_]*data\b[^>\n]{0,4096}(?:&gt;|&#0{0,8}62;?|&#x0{0,8}3e;?|[>\uFF1E\uFE65\u27E9\u3009\u232A])?/gi;
 
 // Neutralizes Crew & all 13-persona wire-tag smuggling (closed, unclosed, nested, fullwidth, HTML-entity).
 const WIRE_PREFIXES =
   '(?:CREW|INFRASMITH|RAINMAKER|USERCHAMP|HEADHONCHO|PROPELLERHEAD|NECKBEARD|HIPSTER|EDGELORD|REDLINE|MEASUREUP|STORYTELLER|CLOUTCHASER|DEALMAKER)';
 const WIRE_TAG_CLOSED_RE = new RegExp(
-  `[\\[\\uFF3B]\\s*${WIRE_PREFIXES}(?:-[A-Z0-9_]+)?(?:\\s+(?:[^\\[\\]\\uFF3B\\uFF3D]|\\[REDACTED_WIRE_TAG\\])*)?[\\]\\uFF3D]`,
+  `[\\[\\uFF3B]\\s*${WIRE_PREFIXES}(?:-[A-Z0-9_]+)?(?:\\s(?:[^\\[\\]\\uFF3B\\uFF3D]|\\[REDACTED_WIRE_TAG\\]){0,4096})?[\\]\\uFF3D]`,
   'gi'
 );
 const WIRE_TAG_NESTED_RE = new RegExp(
-  `[\\[\\uFF3B]\\s*${WIRE_PREFIXES}-(?:[^\\[\\]\\uFF3B\\uFF3D\\n]|\\[REDACTED_WIRE_TAG\\])*[\\]\\uFF3D]?`,
+  `[\\[\\uFF3B]\\s*${WIRE_PREFIXES}-(?:[^\\[\\]\\uFF3B\\uFF3D\\n]|\\[REDACTED_WIRE_TAG\\]){0,4096}[\\]\\uFF3D]?`,
   'gi'
 );
 const WIRE_TAG_UNCLOSED_RE = new RegExp(
-  `[\\[\\uFF3B]\\s*${WIRE_PREFIXES}-[A-Z0-9_]+\\b[^\\]\\uFF3D\\n]*`,
+  `[\\[\\uFF3B]\\s*${WIRE_PREFIXES}-[A-Z0-9_]+\\b[^\\]\\uFF3D\\n]{0,4096}`,
   'gi'
 );
 const HTML_ENTITY_WIRE_TAG_RE = new RegExp(
-  `(?:&#0*91;?|&#x0*5b;?|&lbrack;|&lsqb;|\\[)\\s*${WIRE_PREFIXES}-[A-Z0-9_]+(?:\\s+[^\\]\\n]*?)?(?:&#0*93;?|&#x0*5d;?|&rbrack;|&rsqb;|\\])?`,
+  `(?:&#0{0,8}91;?|&#x0{0,8}5b;?|&lbrack;|&lsqb;|\\[)\\s*${WIRE_PREFIXES}-[A-Z0-9_]+(?:\\s[^\\]\\n]{0,4096}?)?(?:&#0{0,8}93;?|&#x0{0,8}5d;?|&rbrack;|&rsqb;|\\])?`,
   'gi'
 );
 const BASE64_SPAN_RE = /[A-Za-z0-9+/_-]{12,}={0,2}/g;
@@ -71,7 +76,7 @@ const HTML_ENTITY_RE = /&(?:#\d{1,7}|#x[0-9a-f]{1,6}|lt|gt|sol|bsol|lbrack|rbrac
 
 // Secret patterns scrubbed from external MCP payloads.
 const PAYLOAD_SECRET_RES = [
-  /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/g,
+  /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,16384}?-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/g,
   /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/g,
   /\b(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|APKA|AROA|ASCA)[A-Z0-9]{16}\b/g,
   /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
@@ -95,7 +100,7 @@ const ENV_VAR_REFERENCE_RE =
   /^(?:\$\{[A-Z_][A-Z0-9_]*\}|\$[A-Z_][A-Z0-9_]*|env:[A-Z_][A-Z0-9_]*|process\.env\.[A-Z_][A-Z0-9_]*)$/;
 
 const SAFE_PLACEHOLDER_RE =
-  /^(?:example|changeme|change_me|dummy|placeholder|your[_-].*|xxxx+|\*+|<[^>]+>|redacted|\[REDACTED(?:_[A-Z_]+)?\])$/i;
+  /^(?:example|changeme|change_me|dummy|placeholder|your[_-].*|xxxx+|\*+|<[^<>]+>|redacted|\[REDACTED(?:_[A-Z_]+)?\])$/i;
 
 const MUTATING_SCOPE_RE =
   /\b(?:write|mutate|delete|destroy|remove|drop|admin|deploy|create|update|patch|put|post|exec|restart|scale|purge|apply)\b/i;
@@ -379,7 +384,17 @@ function resolveEnclaveState(config, opts) {
   };
 }
 
-function scanConfigForSecrets(node, keyPath, forbiddenEnvVars, errors) {
+function scanConfigForSecrets(
+  node,
+  keyPath,
+  forbiddenEnvVars,
+  errors,
+  seen = new WeakSet(),
+  state = { nodes: 0 },
+  depth = 0
+) {
+  if (depth > MAX_CONFIG_WALK_DEPTH || state.nodes >= MAX_CONFIG_WALK_NODES) return;
+  state.nodes += 1;
   const safeKeyPath = formatSafeErrorValue(keyPath, 64);
   if (typeof node === 'string') {
     const val = node.trim();
@@ -405,15 +420,21 @@ function scanConfigForSecrets(node, keyPath, forbiddenEnvVars, errors) {
     return;
   }
 
+  if (!node || typeof node !== 'object') return;
+  if (seen.has(node)) return;
+  seen.add(node);
+
   if (Array.isArray(node)) {
     for (let i = 0; i < node.length; i += 1) {
-      scanConfigForSecrets(node[i], `${keyPath}[${i}]`, forbiddenEnvVars, errors);
+      if (state.nodes >= MAX_CONFIG_WALK_NODES) break;
+      scanConfigForSecrets(node[i], `${keyPath}[${i}]`, forbiddenEnvVars, errors, seen, state, depth + 1);
     }
     return;
   }
 
   if (isPlainObject(node)) {
     for (const [k, v] of Object.entries(node)) {
+      if (state.nodes >= MAX_CONFIG_WALK_NODES) break;
       const safeKey = formatSafeErrorValue(k, 48);
       const nextPath = keyPath ? `${keyPath}.${safeKey}` : safeKey;
       if (forbiddenEnvVars.has(k.toUpperCase())) {
@@ -432,7 +453,7 @@ function scanConfigForSecrets(node, keyPath, forbiddenEnvVars, errors) {
           );
         }
       }
-      scanConfigForSecrets(v, nextPath, forbiddenEnvVars, errors);
+      scanConfigForSecrets(v, nextPath, forbiddenEnvVars, errors, seen, state, depth + 1);
     }
   }
 }
@@ -778,25 +799,27 @@ function classifyEncodedPayload(candidate) {
 }
 
 function collectBase64Candidates(span) {
-  const out = [span];
-  if (!/[_\-/]/.test(span)) return out;
+  const seen = new Set([span]);
+  if (!/[_\-/]/.test(span)) return [span];
   for (const delim of ['_', '-', '/']) {
+    if (seen.size >= MAX_BASE64_CANDIDATES) break;
     const idx = span.indexOf(delim);
     if (idx >= 0) {
       const suffix = span.slice(idx + 1);
-      if (suffix.length >= 12 && !out.includes(suffix)) out.push(suffix);
+      if (suffix.length >= 12) seen.add(suffix);
     }
     for (const part of span.split(delim)) {
-      if (part.length >= 12 && !out.includes(part)) out.push(part);
+      if (seen.size >= MAX_BASE64_CANDIDATES) break;
+      if (part.length >= 12) seen.add(part);
     }
   }
-  return out;
+  return Array.from(seen);
 }
 
 function isPureBase64Line(line) {
   const trimmed = String(line || '').trim();
   if (trimmed.length < 8) return false;
-  const unpadded = trimmed.replace(/=+$/, '');
+  const unpadded = trimmed.replace(/(?<!=)=+$/, '');
   const pad = trimmed.length - unpadded.length;
   if (pad > 2 || !unpadded) return false;
   return /^[A-Za-z0-9+/_-]+$/.test(unpadded);
@@ -884,6 +907,20 @@ function fenceExternalMcpPayload(sourceId, rawPayload, opts = {}) {
 
   const originalBytes = Buffer.byteLength(text, 'utf8');
 
+  const requestedMax =
+    opts && Number.isInteger(opts.maxBytes) && opts.maxBytes > 0
+      ? opts.maxBytes
+      : DEFAULT_MAX_PAYLOAD_BYTES;
+  const effectiveMaxBytes = Math.min(requestedMax, HARD_CAP_PAYLOAD_BYTES);
+
+  // Bound pre-sanitization scan window so hostile multi-MB payloads cannot stall the fencer.
+  const preCapChars = Math.max(effectiveMaxBytes * 8, MAX_PRE_FENCE_SCAN_CHARS);
+  let preTruncated = false;
+  if (text.length > preCapChars) {
+    text = text.slice(0, preCapChars);
+    preTruncated = true;
+  }
+
   // 1. Strip ANSI escape sequences, bidi/zero-width invisible chars, and stray control chars.
   let cleaned = text.replace(ANSI_ESCAPE_RE, '');
   cleaned = stripInvisibleChars(cleaned);
@@ -906,12 +943,6 @@ function fenceExternalMcpPayload(sourceId, rawPayload, opts = {}) {
   cleaned = neutralizeWireTags(cleaned);
 
   // 7. Enforce UTF-8 byte cap (default 8192, hard ceiling 16384) over the full fenced output.
-  const requestedMax =
-    opts && Number.isInteger(opts.maxBytes) && opts.maxBytes > 0
-      ? opts.maxBytes
-      : DEFAULT_MAX_PAYLOAD_BYTES;
-  const effectiveMaxBytes = Math.min(requestedMax, HARD_CAP_PAYLOAD_BYTES);
-
   const openTag = `<${FENCE_TAG_NAME} source="mcp:${safeSource}">\n`;
   const closeTag = `\n</${FENCE_TAG_NAME}>`;
   const truncMarker = '\n...[truncated]';
@@ -919,7 +950,7 @@ function fenceExternalMcpPayload(sourceId, rawPayload, opts = {}) {
     Buffer.byteLength(openTag, 'utf8') + Buffer.byteLength(closeTag, 'utf8');
   const maxBodyBytes = Math.max(0, effectiveMaxBytes - wrapperBytes);
 
-  let truncated = false;
+  let truncated = preTruncated;
   if (Buffer.byteLength(cleaned, 'utf8') > maxBodyBytes) {
     truncated = true;
     const markerBytes = Buffer.byteLength(truncMarker, 'utf8');
@@ -927,6 +958,11 @@ function fenceExternalMcpPayload(sourceId, rawPayload, opts = {}) {
       cleaned = truncateUtf8ToBytes(cleaned, maxBodyBytes - markerBytes) + truncMarker;
     } else {
       cleaned = truncateUtf8ToBytes(cleaned, maxBodyBytes);
+    }
+  } else if (preTruncated) {
+    const markerBytes = Buffer.byteLength(truncMarker, 'utf8');
+    if (Buffer.byteLength(cleaned, 'utf8') + markerBytes <= maxBodyBytes) {
+      cleaned += truncMarker;
     }
   }
 

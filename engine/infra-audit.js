@@ -11,6 +11,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const {
+  DEFAULT_MAX_SCAN_DEPTH,
+  DEFAULT_MAX_TOTAL_BYTES,
+  DEFAULT_MAX_LINE_LENGTH,
+  DEFAULT_SCAN_TIMEOUT_MS,
+  isSkippedLockOrMinifiedFile,
+  isBinaryContent,
+  isMinifiedText,
+  walkDirectorySafeSync,
   assertNotSymlinkIfExists,
   assertNoSymlinkSegments,
   readFileSafeSync,
@@ -267,43 +275,16 @@ function readContainedFileSync(targetRoot, relPath, maxBytes = MAX_SCAN_FILE_BYT
   return readFileSafeSync(absPath, { maxBytes, encoding: 'utf8', missingOk: false });
 }
 
-function collectTargetFiles(targetRoot) {
-  const rootStat = assertNotSymlinkIfExists(targetRoot, 'target directory');
-  if (!rootStat || !rootStat.isDirectory()) {
-    throw new Error(`Audit target directory does not exist or is not a directory: ${targetRoot}`);
-  }
-
-  const allFiles = [];
-  const stack = [''];
-
-  while (stack.length > 0) {
-    const relDir = stack.pop();
-    const absDir = relDir ? path.join(targetRoot, relDir) : targetRoot;
-    const entries = fs.readdirSync(absDir).sort();
-
-    for (const name of entries) {
-      const relPath = relDir ? `${relDir}/${name}` : name;
-      const absPath = path.join(absDir, name);
-      const st = fs.lstatSync(absPath);
-
-      if (st.isSymbolicLink()) {
-        throw new Error(`Refusing symlink in audit target: ${relPath}`);
-      }
-
-      if (st.isDirectory()) {
-        if (SKIPPED_DIRS.has(name)) continue;
-        if (SKIPPED_REL_DIR_PREFIXES.includes(relPath)) continue;
-        stack.push(relPath);
-      } else if (st.isFile()) {
-        allFiles.push(relPath);
-        if (allFiles.length >= MAX_SCANNED_FILES) {
-          return { files: allFiles, truncatedWalk: true };
-        }
-      }
-    }
-  }
-
-  return { files: allFiles, truncatedWalk: false };
+function collectTargetFiles(targetRoot, opts = {}) {
+  return walkDirectorySafeSync(targetRoot, {
+    label: 'target directory',
+    maxFiles: Number.isInteger(opts && opts.maxFiles) && opts.maxFiles > 0 ? opts.maxFiles : MAX_SCANNED_FILES,
+    maxDepth: Number.isInteger(opts && opts.maxDepth) && opts.maxDepth > 0 ? opts.maxDepth : DEFAULT_MAX_SCAN_DEPTH,
+    deadlineMs: opts && opts.deadlineMs,
+    skippedDirs: SKIPPED_DIRS,
+    skippedRelPrefixes: SKIPPED_REL_DIR_PREFIXES,
+    symlinkErrorPrefix: 'Refusing symlink in audit target',
+  });
 }
 
 function isPolicyScannableFile(relPath) {
@@ -312,6 +293,7 @@ function isPolicyScannableFile(relPath) {
   const base = path.posix.basename(lower);
 
   if (NON_IAC_ROOT_FILES.has(lower)) return false;
+  if (isSkippedLockOrMinifiedFile(lower)) return false;
   for (const prefix of NON_IAC_PREFIXES) {
     if (lower.startsWith(prefix)) return false;
   }
@@ -492,14 +474,35 @@ function auditGitHubActionsContent(relPath, content) {
   return findings;
 }
 
-function auditGitHubActions(targetRoot, files) {
+function auditGitHubActions(targetRoot, files, opts = {}) {
+  const deadlineMs = Number.isFinite(Number(opts && opts.deadlineMs)) ? Number(opts.deadlineMs) : null;
+  const maxTotalBytes =
+    Number.isInteger(opts && opts.maxTotalBytes) && opts.maxTotalBytes > 0
+      ? opts.maxTotalBytes
+      : DEFAULT_MAX_TOTAL_BYTES;
+  const maxLineLength =
+    Number.isInteger(opts && opts.maxLineLength) && opts.maxLineLength > 0
+      ? opts.maxLineLength
+      : DEFAULT_MAX_LINE_LENGTH;
   const workflowFiles = files.filter((f) => WORKFLOW_FILE_RE.test(f));
   const findings = [];
+  let scanned = 0;
+  let totalBytesRead = 0;
+  let timedOut = false;
+
   for (const relPath of workflowFiles) {
-    const content = readContainedFileSync(targetRoot, relPath);
+    if (deadlineMs !== null && Date.now() >= deadlineMs) {
+      timedOut = true;
+      break;
+    }
+    if (totalBytesRead >= maxTotalBytes) break;
+    const content = readContainedFileSync(targetRoot, relPath, Math.min(MAX_SCAN_FILE_BYTES, maxTotalBytes - totalBytesRead));
+    totalBytesRead += Buffer.byteLength(content, 'utf8');
+    if (isBinaryContent(content) || isMinifiedText(content, maxLineLength)) continue;
+    scanned += 1;
     findings.push(...auditGitHubActionsContent(relPath, content));
   }
-  return { scanned: workflowFiles.length, findings };
+  return { scanned, timedOut, findings };
 }
 
 // ---------------------------------------------------------------------------
@@ -543,8 +546,25 @@ function auditEnclaveAndPolicies(targetRoot, files, opts = {}) {
     }
   }
 
+  const deadlineMs = Number.isFinite(Number(opts && opts.deadlineMs)) ? Number(opts.deadlineMs) : null;
+  const maxTotalBytes =
+    Number.isInteger(opts && opts.maxTotalBytes) && opts.maxTotalBytes > 0
+      ? opts.maxTotalBytes
+      : DEFAULT_MAX_TOTAL_BYTES;
+  const maxLineLength =
+    Number.isInteger(opts && opts.maxLineLength) && opts.maxLineLength > 0
+      ? opts.maxLineLength
+      : DEFAULT_MAX_LINE_LENGTH;
   const scannable = files.filter(isPolicyScannableFile);
+  let totalBytesRead = 0;
+  let scanned = 0;
+  let timedOut = false;
+
   for (const relPath of scannable) {
+    if (deadlineMs !== null && Date.now() >= deadlineMs) {
+      timedOut = true;
+      break;
+    }
     // Flag unsafe weight files directly by extension without reading binary contents.
     if (UNSAFE_WEIGHT_EXT_RE.test(relPath)) {
       const weightMsg = findUnsafeWeightFormat('', relPath);
@@ -560,18 +580,29 @@ function auditEnclaveAndPolicies(targetRoot, files, opts = {}) {
           })
         );
       }
+      scanned += 1;
       continue;
     }
 
+    if (totalBytesRead >= maxTotalBytes) break;
+
     let content;
     try {
-      content = readContainedFileSync(targetRoot, relPath);
+      const limit = Math.min(MAX_SCAN_FILE_BYTES, maxTotalBytes - totalBytesRead);
+      content = readContainedFileSync(targetRoot, relPath, limit);
     } catch (err) {
       if (err && /exceeds maxBytes/i.test(err.message)) {
         continue;
       }
       throw err;
     }
+    totalBytesRead += Buffer.byteLength(content, 'utf8');
+    if (isBinaryContent(content)) continue;
+    // Skip minified non-JSON/non-TF blobs (e.g. bundled JS/CSS/single-line dumps).
+    if (!relPath.toLowerCase().endsWith('.json') && isMinifiedText(content, maxLineLength)) {
+      continue;
+    }
+    scanned += 1;
 
     const iamHit = findIamWildcard(content);
     if (iamHit) {
@@ -668,7 +699,7 @@ function auditEnclaveAndPolicies(targetRoot, files, opts = {}) {
     }
   }
 
-  return { scanned: scannable.length, enclavePosture, findings };
+  return { scanned, timedOut, enclavePosture, findings };
 }
 
 // ---------------------------------------------------------------------------
@@ -853,24 +884,48 @@ function auditTerraformBackendLocking(relPath, content) {
   return findings;
 }
 
-function auditWorktreeAndState(targetRoot, files, { runWorktree = true, runState = true } = {}) {
+function auditWorktreeAndState(targetRoot, files, opts = {}) {
+  const { runWorktree = true, runState = true } = opts || {};
+  const deadlineMs = Number.isFinite(Number(opts && opts.deadlineMs)) ? Number(opts.deadlineMs) : null;
+  const maxTotalBytes =
+    Number.isInteger(opts && opts.maxTotalBytes) && opts.maxTotalBytes > 0
+      ? opts.maxTotalBytes
+      : DEFAULT_MAX_TOTAL_BYTES;
+  const maxLineLength =
+    Number.isInteger(opts && opts.maxLineLength) && opts.maxLineLength > 0
+      ? opts.maxLineLength
+      : DEFAULT_MAX_LINE_LENGTH;
   const findings = [];
   let scanned = 0;
+  let totalBytesRead = 0;
+  let timedOut = false;
 
   if (runWorktree) {
     const composeFiles = files.filter((f) => {
+      if (isSkippedLockOrMinifiedFile(f)) return false;
       const base = path.posix.basename(f);
       return COMPOSE_BASE_RE.test(base) || /(?:^|\/)(?:dev-harness|local-dev)[^/]*\.ya?ml$/i.test(f);
     });
     for (const relPath of composeFiles) {
+      if (deadlineMs !== null && Date.now() >= deadlineMs) {
+        timedOut = true;
+        break;
+      }
+      if (totalBytesRead >= maxTotalBytes) break;
+      const content = readContainedFileSync(targetRoot, relPath, Math.min(MAX_SCAN_FILE_BYTES, maxTotalBytes - totalBytesRead));
+      totalBytesRead += Buffer.byteLength(content, 'utf8');
+      if (isBinaryContent(content) || isMinifiedText(content, maxLineLength)) continue;
       scanned += 1;
-      const content = readContainedFileSync(targetRoot, relPath);
       findings.push(...auditComposeWorktreeIsolation(relPath, content));
     }
   }
 
-  if (runState) {
+  if (runState && !timedOut) {
     for (const relPath of files) {
+      if (deadlineMs !== null && Date.now() >= deadlineMs) {
+        timedOut = true;
+        break;
+      }
       if (TFSTATE_FILE_RE.test(relPath)) {
         scanned += 1;
         findings.push(
@@ -884,14 +939,17 @@ function auditWorktreeAndState(targetRoot, files, { runWorktree = true, runState
           })
         );
       } else if (TF_FILE_RE.test(relPath)) {
+        if (totalBytesRead >= maxTotalBytes) break;
+        const content = readContainedFileSync(targetRoot, relPath, Math.min(MAX_SCAN_FILE_BYTES, maxTotalBytes - totalBytesRead));
+        totalBytesRead += Buffer.byteLength(content, 'utf8');
+        if (isBinaryContent(content)) continue;
         scanned += 1;
-        const content = readContainedFileSync(targetRoot, relPath);
         findings.push(...auditTerraformBackendLocking(relPath, content));
       }
     }
   }
 
-  return { scanned, findings };
+  return { scanned, timedOut, findings };
 }
 
 // ---------------------------------------------------------------------------
@@ -1354,6 +1412,8 @@ function buildCompactSummary({
   sloBurnBudget = null,
   retentionTtlFindings = null,
   slsaStatus = null,
+  timedOut = false,
+  truncatedWalk = false,
 }) {
   const budget = clampSummaryBytes(maxBytes);
   const sorted = sortFindings(findings);
@@ -1373,8 +1433,9 @@ function buildCompactSummary({
     ...(sloBurnBudget ? { sloBurnBudget } : {}),
     ...(retentionTtlFindings ? { retentionTtlFindings } : {}),
     ...(slsaStatus ? { slsaStatus } : {}),
+    ...(timedOut ? { timedOut: true } : {}),
     artifactPath: null,
-    truncated: sorted.length > MAX_TOP_FINDINGS,
+    truncated: sorted.length > MAX_TOP_FINDINGS || Boolean(timedOut) || Boolean(truncatedWalk),
   };
 
   let serialized = JSON.stringify(summary);
@@ -1396,6 +1457,7 @@ function buildCompactSummary({
       ...(sloBurnBudget ? { sloBurnBudget } : {}),
       ...(retentionTtlFindings ? { retentionTtlFindings } : {}),
       ...(slsaStatus ? { slsaStatus } : {}),
+      ...(timedOut ? { timedOut: true } : {}),
       rawToolOutputs: scrubRawOutputs(rawOutputs),
     };
     const { artifactDisplayPath } = writeRawReportAtomic(targetRoot, outDir, fullReport);
@@ -1404,11 +1466,25 @@ function buildCompactSummary({
     serialized = JSON.stringify(summary);
   }
 
-  // Iteratively trim topFindings until the serialized JSON fits strictly within `budget`.
-  while (Buffer.byteLength(serialized, 'utf8') > budget && summary.topFindings.length > 0) {
+  // O(log N) binary search to fit the maximum number of topFindings strictly within `budget`.
+  if (Buffer.byteLength(serialized, 'utf8') > budget && summary.topFindings.length > 0) {
     summary.truncated = true;
-    const nextLen = Math.max(0, Math.floor(summary.topFindings.length * 0.75) - 1);
-    summary.topFindings = summary.topFindings.slice(0, nextLen);
+    const allTop = summary.topFindings;
+    let lo = 0;
+    let hi = allTop.length;
+    let best = 0;
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      summary.topFindings = allTop.slice(0, mid);
+      const candidate = JSON.stringify(summary);
+      if (Buffer.byteLength(candidate, 'utf8') <= budget) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    summary.topFindings = allTop.slice(0, best);
     serialized = JSON.stringify(summary);
   }
 
@@ -1506,8 +1582,25 @@ function runInfraAudit(opts = {}) {
   const targetRoot = path.resolve(rawTarget);
   const checks = parseChecks(opts.checks);
   const maxBytes = clampSummaryBytes(opts.maxBytes);
+  const rawTimeout = opts.timeoutMs !== undefined ? Number(opts.timeoutMs) : DEFAULT_SCAN_TIMEOUT_MS;
+  const scanTimeoutMs = Number.isFinite(rawTimeout) && rawTimeout >= 0 ? rawTimeout : DEFAULT_SCAN_TIMEOUT_MS;
+  const deadlineMs =
+    Number.isFinite(Number(opts.deadlineMs)) && Number(opts.deadlineMs) > 0
+      ? Number(opts.deadlineMs)
+      : scanTimeoutMs > 0
+        ? Date.now() + scanTimeoutMs
+        : null;
+  const scanBounds = {
+    deadlineMs,
+    maxFiles: opts.maxFiles,
+    maxDepth: opts.maxDepth,
+    maxTotalBytes: opts.maxTotalBytes,
+    maxLineLength: opts.maxLineLength,
+  };
 
-  const { files } = collectTargetFiles(targetRoot);
+  const walkRes = collectTargetFiles(targetRoot, scanBounds);
+  const { files } = walkRes;
+  let timedOut = Boolean(walkRes.timedOut);
   const projectCfg = loadInfrasmithProjectConfig(targetRoot);
   const enclavePosture =
     normalizeEnclavePosture(opts.enclavePosture || opts.enclave) ||
@@ -1556,34 +1649,41 @@ function runInfraAudit(opts = {}) {
     );
   }
 
-  if (checks.has('actions')) {
-    const res = auditGitHubActions(targetRoot, files);
+  if (checks.has('actions') && !timedOut) {
+    const res = auditGitHubActions(targetRoot, files, scanBounds);
+    if (res.timedOut) timedOut = true;
     allFindings.push(...res.findings);
   }
 
-  if (checks.has('enclave')) {
+  if (checks.has('enclave') && !timedOut) {
     const res = auditEnclaveAndPolicies(targetRoot, files, {
       enclavePosture,
       projectCfg,
+      ...scanBounds,
     });
+    if (res.timedOut) timedOut = true;
     allFindings.push(...res.findings);
   }
 
-  if (checks.has('worktree') || checks.has('state')) {
+  if ((checks.has('worktree') || checks.has('state')) && !timedOut) {
     const res = auditWorktreeAndState(targetRoot, files, {
       runWorktree: checks.has('worktree'),
       runState: checks.has('state'),
+      ...scanBounds,
     });
+    if (res.timedOut) timedOut = true;
     allFindings.push(...res.findings);
   }
 
-  if (checks.has('rollout') || checks.has('migrations')) {
+  if ((checks.has('rollout') || checks.has('migrations')) && !timedOut) {
     const res = auditRolloutReadiness(targetRoot, {
       files,
       projectCfg,
       runRollout: checks.has('rollout'),
       runMigrations: checks.has('migrations'),
+      ...scanBounds,
     });
+    if (res.timedOut) timedOut = true;
     allFindings.push(...res.findings);
   }
 
@@ -1626,6 +1726,7 @@ function runInfraAudit(opts = {}) {
     const sloRes = computeSloBurnRates((projectCfg && projectCfg.sloTargets) || {}, {
       targetDir: targetRoot,
       files,
+      ...scanBounds,
     });
     for (const f of sloRes.findings || []) {
       allFindings.push(makeFinding(f));
@@ -1644,7 +1745,7 @@ function runInfraAudit(opts = {}) {
 
   let retentionTtlFindings = null;
   if (opts.offlineFinops || opts.sloBudget) {
-    const retRes = auditRetentionTtls(targetRoot, { files });
+    const retRes = auditRetentionTtls(targetRoot, { files, ...scanBounds });
     for (const f of retRes.findings || []) {
       allFindings.push(makeFinding(f));
     }
@@ -1683,7 +1784,7 @@ function runInfraAudit(opts = {}) {
   }
 
   const explicitTools = CORE_AUDIT_TOOLS.filter((t) => checks.has(t));
-  if (checks.has('tools') || explicitTools.length > 0) {
+  if ((checks.has('tools') || explicitTools.length > 0) && !timedOut) {
     const selectedTools = explicitTools.length > 0 ? new Set(explicitTools) : new Set(CORE_AUDIT_TOOLS);
     const res = runCoreToolsAudit(targetRoot, files, {
       env: opts.env,
@@ -1727,6 +1828,8 @@ function runInfraAudit(opts = {}) {
     sloBurnBudget,
     retentionTtlFindings,
     slsaStatus,
+    timedOut,
+    truncatedWalk: Boolean(walkRes.truncatedWalk),
   });
 }
 
@@ -1748,6 +1851,7 @@ function parseCliArgs(argv) {
     doctor: false,
     json: true,
     maxBytes: MAX_SUMMARY_BYTES,
+    timeoutMs: DEFAULT_SCAN_TIMEOUT_MS,
     preferFoundry: false,
     help: false,
   };
@@ -1801,6 +1905,10 @@ function parseCliArgs(argv) {
       opts.maxBytes = Number(args[++i]);
     } else if (a.startsWith('--max-bytes=')) {
       opts.maxBytes = Number(a.slice('--max-bytes='.length));
+    } else if (a === '--timeout-ms' && i + 1 < args.length) {
+      opts.timeoutMs = Number(args[++i]);
+    } else if (a.startsWith('--timeout-ms=')) {
+      opts.timeoutMs = Number(a.slice('--timeout-ms='.length));
     }
   }
 

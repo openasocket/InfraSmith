@@ -108,7 +108,7 @@ const INVISIBLE_CHARS_RE =
   /[\u0000\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF\uFFA0\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
 
 const FORBIDDEN_DESCRIPTOR_CONTENT_RE =
-  /(?:-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----|\b(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|APKA|AROA|ASCA)[A-Z0-9]{16}\b|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:sk|rk)_live_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,}|sk-ant-(?:api\d{2}-)?[A-Za-z0-9_-]{16,}|sk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{20,}|xox[abpors]-[A-Za-z0-9-]{10,}|xapp-\d-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b|\b(?:https?|wss?|ftps?|sftp|ssh|file|ldaps?|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?|amqps?|grpc|smb|nfs):\/\/\S+|\\\\(?:\\\\)?[A-Za-z0-9_.-]+(?:\\+[A-Za-z0-9_.$+-]+)+|\\\\[.?]\\[^\s"'<>]+|(?<![A-Za-z0-9_.-])\/{1,}(?:Users|home|private|var\/folders|root|Volumes|etc|tmp)\/[^\s"'<>]+|(?<![A-Za-z0-9_.-])~(?:[A-Za-z0-9._-]+)?\/[^\s"'<>]+|(?<![A-Za-z0-9_])[A-Za-z]:(?:\\|\/)[^\s"'<>]+)/i;
+  /(?:-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----|\b(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|APKA|AROA|ASCA)[A-Z0-9]{16}\b|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:sk|rk)_live_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,}|sk-ant-(?:api\d{2}-)?[A-Za-z0-9_-]{16,}|sk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{20,}|xox[abpors]-[A-Za-z0-9-]{10,}|xapp-\d-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b|\b(?:https?|wss?|ftps?|sftp|ssh|file|ldaps?|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?|amqps?|grpc|smb|nfs):\/\/\S+|(?<!\\)\\\\(?:\\\\)?[A-Za-z0-9_.-]+(?:\\{1,2}[A-Za-z0-9_.$+-]+)+|(?<!\\)\\\\[.?]\\[^\s"'<>]+|(?<![A-Za-z0-9_./-])\/{1,3}(?:Users|home|private|var\/folders|root|Volumes|etc|tmp)\/[^\s"'<>]+|(?<![A-Za-z0-9_.-])~(?:[A-Za-z0-9._-]+)?\/[^\s"'<>]+|(?<![A-Za-z0-9_])[A-Za-z]:(?:\\|\/)[^\s"'<>]+)/i;
 
 function getHomeDir(env = process.env) {
   return (env && (env.HOME || env.USERPROFILE)) || os.homedir();
@@ -510,9 +510,12 @@ function detectCrewEnsemble(selfId = 'infrasmith', cwd = process.cwd(), env = pr
     const claudeSettingsPath = path.join(claudeRoot, 'settings.json');
     if (safeExists(claudeSettingsPath)) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8'));
-        if (parsed && parsed.enabledPlugins && typeof parsed.enabledPlugins === 'object') {
-          claudeEnabled = parsed.enabledPlugins;
+        const st = fs.lstatSync(claudeSettingsPath);
+        if (!st.isSymbolicLink() && st.isFile() && st.size > 0 && st.size <= 1024 * 1024) {
+          const parsed = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8'));
+          if (parsed && parsed.enabledPlugins && typeof parsed.enabledPlugins === 'object') {
+            claudeEnabled = parsed.enabledPlugins;
+          }
         }
       } catch {
         /* ignore malformed settings */

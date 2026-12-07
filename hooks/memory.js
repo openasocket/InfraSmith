@@ -27,6 +27,7 @@ const {
   crewConfigDir,
   estimateTokens,
   truncateToTokenBudget,
+  readFileSafeSync,
 } = require('./lib');
 const {
   SENSITIVE_TEXT,
@@ -129,24 +130,59 @@ function assertCompartmentAllowed(recordClassification, targetEnclaveId = 'comme
   return true;
 }
 
-function containsUntrustedMarker(value, depth = 0) {
-  if (depth > 8 || value === null || value === undefined) return false;
+const MAX_MEMORY_WALK_NODES = 5000;
+
+function appendLineNoFollowSync(filePath, lineWithNewline, mode = 0o600) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  try {
+    const lst = fs.lstatSync(filePath);
+    if (lst.isSymbolicLink()) {
+      const err = new Error(`Refusing to append to symlink target: ${filePath}`);
+      err.code = 'ELOOP';
+      throw err;
+    }
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') throw err;
+  }
+  const flags =
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(filePath, flags, mode);
+  try {
+    const buf = Buffer.from(lineWithNewline, 'utf8');
+    let offset = 0;
+    while (offset < buf.length) {
+      offset += fs.writeSync(fd, buf, offset, buf.length - offset);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function containsUntrustedMarker(value, depth = 0, seen = new WeakSet(), state = { nodes: 0 }) {
+  if (depth > 8 || state.nodes >= MAX_MEMORY_WALK_NODES || value === null || value === undefined) return false;
+  state.nodes += 1;
   if (typeof value === 'string') {
     return UNTRUSTED_WRAPPERS_RE.test(value);
   }
+  if (typeof value !== 'object') return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
   if (Array.isArray(value)) {
-    return value.some((item) => containsUntrustedMarker(item, depth + 1));
-  }
-  if (typeof value === 'object') {
-    for (const [k, v] of Object.entries(value)) {
-      if (k === 'trustTier' || k === 'sourceTrust') {
-        if (String(v || '').trim().toLowerCase() === 'untrusted') return true;
-      }
-      if (k === 'untrustedData' || k === 'untrusted_data') {
-        if (v === true || String(v).toLowerCase() === 'true') return true;
-      }
-      if (containsUntrustedMarker(v, depth + 1)) return true;
+    for (const item of value) {
+      if (state.nodes >= MAX_MEMORY_WALK_NODES) break;
+      if (containsUntrustedMarker(item, depth + 1, seen, state)) return true;
     }
+    return false;
+  }
+  for (const [k, v] of Object.entries(value)) {
+    if (state.nodes >= MAX_MEMORY_WALK_NODES) break;
+    if (k === 'trustTier' || k === 'sourceTrust') {
+      if (String(v || '').trim().toLowerCase() === 'untrusted') return true;
+    }
+    if (k === 'untrustedData' || k === 'untrusted_data') {
+      if (v === true || String(v).toLowerCase() === 'true') return true;
+    }
+    if (containsUntrustedMarker(v, depth + 1, seen, state)) return true;
   }
   return false;
 }
@@ -217,32 +253,34 @@ function sanitizeTags(tags) {
     const clean = sanitizeText(String(raw || ''), 32)
       .toLowerCase()
       .replace(/[^a-z0-9._:-]+/g, '-')
-      .replace(/^-+|-+$/g, '');
+      .replace(/^-+/, '')
+      .replace(/(?<!-)-+$/, '');
     if (clean && !out.includes(clean)) out.push(clean);
   }
   return out;
 }
 
-function scrubDeep(value, maxStrLen = 240, depth = 0) {
-  if (depth > 6 || value === null || value === undefined) return value;
+function scrubDeep(value, maxStrLen = 240, depth = 0, seen = new WeakSet(), state = { nodes: 0 }) {
+  if (depth > 6 || state.nodes >= MAX_MEMORY_WALK_NODES || value === null || value === undefined) return value;
+  state.nodes += 1;
   if (typeof value === 'string') return sanitizeText(value, maxStrLen);
   if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (typeof value !== 'object') return undefined;
+  if (seen.has(value)) return undefined;
+  seen.add(value);
   if (Array.isArray(value)) {
-    return value.slice(0, 64).map((item) => scrubDeep(item, maxStrLen, depth + 1));
+    return value.slice(0, 64).map((item) => scrubDeep(item, maxStrLen, depth + 1, seen, state));
   }
-  if (typeof value === 'object') {
-    const out = {};
-    let count = 0;
-    for (const [k, v] of Object.entries(value)) {
-      if (count >= 64) break;
-      const cleanKey = sanitizeText(k, 48);
-      if (!cleanKey) continue;
-      out[cleanKey] = scrubDeep(v, maxStrLen, depth + 1);
-      count++;
-    }
-    return out;
+  const out = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(value)) {
+    if (count >= 64 || state.nodes >= MAX_MEMORY_WALK_NODES) break;
+    const cleanKey = sanitizeText(k, 48);
+    if (!cleanKey) continue;
+    out[cleanKey] = scrubDeep(v, maxStrLen, depth + 1, seen, state);
+    count++;
   }
-  return undefined;
+  return out;
 }
 
 function defaultDecayDaysForBucket(bucket) {
@@ -361,7 +399,12 @@ function serializeBoundedJsonlLine(record) {
 
 function readJsonlFile(filePath, expectedEnclaveId) {
   if (!fs.existsSync(filePath)) return [];
-  const raw = fs.readFileSync(filePath, 'utf8');
+  let raw;
+  try {
+    raw = readFileSafeSync(filePath);
+  } catch {
+    return [];
+  }
   const records = [];
   for (const line of raw.split('\n')) {
     const trimmed = line.trim();
@@ -512,7 +555,7 @@ function readLearnedSkills(learnedSkillsDir, expectedEnclaveId) {
     const slug = file.slice(0, -3);
     if (!isValidSkillSlug(slug)) continue;
     try {
-      const raw = fs.readFileSync(path.join(learnedSkillsDir, file), 'utf8');
+      const raw = readFileSafeSync(path.join(learnedSkillsDir, file), 64 * 1024);
       const parsed = parseLearnedSkillMarkdown(raw, slug);
       if (!parsed) continue;
       if (expectedEnclaveId) {
@@ -846,8 +889,7 @@ function recordOutcomeSignal(memoryId, signal, opts = {}) {
   };
 
   const line = serializeBoundedJsonlLine(signalRecord);
-  fs.mkdirSync(path.dirname(paths.grpoSignalsPath), { recursive: true, mode: 0o700 });
-  fs.appendFileSync(paths.grpoSignalsPath, line + '\n', { encoding: 'utf8', mode: 0o600 });
+  appendLineNoFollowSync(paths.grpoSignalsPath, line + '\n', 0o600);
 
   return {
     ok: true,
@@ -865,7 +907,7 @@ function readTeamMemory(teamSlug = 'default', opts = {}) {
   let canonTruth = null;
   if (fs.existsSync(paths.canonTruthPath)) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(paths.canonTruthPath, 'utf8'));
+      const parsed = JSON.parse(readFileSafeSync(paths.canonTruthPath));
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         assertCompartmentAllowed(parsed.classification || enclaveId, enclaveId);
         canonTruth = parsed;
@@ -925,8 +967,7 @@ function appendCausalGraphEdge(teamSlug = 'default', edge = {}, opts = {}) {
   };
 
   const line = serializeBoundedJsonlLine(record);
-  fs.mkdirSync(path.dirname(paths.causalGraphPath), { recursive: true, mode: 0o700 });
-  fs.appendFileSync(paths.causalGraphPath, line + '\n', { encoding: 'utf8', mode: 0o600 });
+  appendLineNoFollowSync(paths.causalGraphPath, line + '\n', 0o600);
   return { ok: true, edge: record, path: paths.causalGraphPath };
 }
 

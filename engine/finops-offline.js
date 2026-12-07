@@ -12,7 +12,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const {
+  DEFAULT_MAX_SCAN_DEPTH,
+  DEFAULT_MAX_TOTAL_BYTES,
+  DEFAULT_MAX_LINE_LENGTH,
   isPlainObject,
+  isSkippedLockOrMinifiedFile,
+  isBinaryContent,
+  isMinifiedText,
+  walkDirectorySafeSync,
   assertNotSymlinkIfExists,
   assertNoSymlinkSegments,
   readFileSafeSync,
@@ -87,7 +94,12 @@ const GPU_SKU_RE =
   /(?:^(?:p[2-6][a-z0-9]*|g[4-6][a-z0-9]*|trn[12][a-z0-9]*|inf[12][a-z0-9]*)\.|^(?:a2|a3|g2)-|^standard_n[cdv]|\b(?:p4d|p5|a100|h100|h200|b200|l40s?|v100|t4)\b)/i;
 
 const SHA256_HEX_64_RE = /^[0-9a-f]{64}$/i;
-const PROM_ALERT_FILE_RE = /(?:^|\/)(?:[^/]*(?:prometheus|alert|slo|rules)[^/]*)\.(?:ya?ml)$/i;
+const PROM_ALERT_NAME_HINT_RE = /(?:prometheus|alert|slo|rules)/i;
+
+function isPrometheusAlertFile(relPath) {
+  const base = path.posix.basename(toPosixRel(relPath));
+  return /\.ya?ml$/i.test(base) && PROM_ALERT_NAME_HINT_RE.test(base);
+}
 
 const SLSA_IN_TOTO_TYPES = new Set([
   'https://in-toto.io/Statement/v1',
@@ -140,35 +152,16 @@ function isNonIacPath(relPath) {
   return false;
 }
 
-function collectFilesSafe(targetRoot) {
-  const rootStat = assertNotSymlinkIfExists(targetRoot, 'target directory');
-  if (!rootStat || !rootStat.isDirectory()) {
-    throw new Error(`Target directory does not exist or is not a directory: ${targetRoot}`);
-  }
-  const files = [];
-  const stack = [''];
-  while (stack.length > 0) {
-    const relDir = stack.pop();
-    const absDir = relDir ? path.join(targetRoot, relDir) : targetRoot;
-    const entries = fs.readdirSync(absDir).sort();
-    for (const name of entries) {
-      const relPath = relDir ? `${relDir}/${name}` : name;
-      const absPath = path.join(absDir, name);
-      const st = fs.lstatSync(absPath);
-      if (st.isSymbolicLink()) {
-        throw new Error(`Refusing symlink in target directory: ${relPath}`);
-      }
-      if (st.isDirectory()) {
-        if (SKIPPED_DIRS.has(name)) continue;
-        if (SKIPPED_REL_DIR_PREFIXES.includes(relPath)) continue;
-        stack.push(relPath);
-      } else if (st.isFile()) {
-        files.push(relPath);
-        if (files.length >= MAX_SCANNED_FILES) return files;
-      }
-    }
-  }
-  return files;
+function collectFilesSafe(targetRoot, opts = {}) {
+  return walkDirectorySafeSync(targetRoot, {
+    label: 'target directory',
+    maxFiles: Number.isInteger(opts && opts.maxFiles) && opts.maxFiles > 0 ? opts.maxFiles : MAX_SCANNED_FILES,
+    maxDepth: Number.isInteger(opts && opts.maxDepth) && opts.maxDepth > 0 ? opts.maxDepth : DEFAULT_MAX_SCAN_DEPTH,
+    deadlineMs: opts && opts.deadlineMs,
+    skippedDirs: SKIPPED_DIRS,
+    skippedRelPrefixes: SKIPPED_REL_DIR_PREFIXES,
+    symlinkErrorPrefix: 'Refusing symlink in target directory',
+  }).files;
 }
 
 function readContainedFileSync(targetRoot, relPath, maxBytes = MAX_SCAN_FILE_BYTES) {
@@ -257,9 +250,50 @@ function extractBalancedBraceBody(source, openBraceIdx, maxScan = 32768) {
 }
 
 function stripHclComments(text) {
-  return String(text || '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|\s)(?:#|\/\/).*$/gm, '$1');
+  const s = String(text || '');
+  let out = '';
+  let i = 0;
+  let inString = false;
+  let escaped = false;
+  while (i < s.length) {
+    const ch = s[i];
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && s[i + 1] === '*') {
+      const end = s.indexOf('*/', i + 2);
+      if (end === -1) break;
+      i = end + 2;
+      continue;
+    }
+    if (ch === '#' || (ch === '/' && s[i + 1] === '/')) {
+      const prev = i > 0 ? s[i - 1] : '\n';
+      if (i === 0 || /\s/.test(prev)) {
+        const nl = s.indexOf('\n', i);
+        if (nl === -1) break;
+        i = nl;
+        continue;
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
 }
 
 function extractHclStringAttr(body, key) {
@@ -1185,20 +1219,35 @@ function estimateOfflineFinopsDelta(planOrResources, opts = {}) {
 // 3. Deterministic Multi-Window SRE SLO Burn-Rate Calculator & Prometheus Validator
 // ---------------------------------------------------------------------------
 
-function validatePrometheusAlertRules(targetRoot, files) {
-  const alertFiles = files.filter((f) => PROM_ALERT_FILE_RE.test(f) && !isNonIacPath(f));
+function validatePrometheusAlertRules(targetRoot, files, opts = {}) {
+  const alertFiles = files.filter((f) => isPrometheusAlertFile(f) && !isNonIacPath(f) && !isSkippedLockOrMinifiedFile(f));
+  const deadlineMs = Number.isFinite(Number(opts && opts.deadlineMs)) ? Number(opts.deadlineMs) : null;
+  const maxTotalBytes =
+    Number.isInteger(opts && opts.maxTotalBytes) && opts.maxTotalBytes > 0
+      ? opts.maxTotalBytes
+      : DEFAULT_MAX_TOTAL_BYTES;
+  const maxLineLength =
+    Number.isInteger(opts && opts.maxLineLength) && opts.maxLineLength > 0
+      ? opts.maxLineLength
+      : DEFAULT_MAX_LINE_LENGTH;
   const findings = [];
   let scanned = 0;
   let valid = 0;
+  let totalBytesRead = 0;
 
   for (const relPath of alertFiles) {
+    if (deadlineMs !== null && Date.now() >= deadlineMs) break;
+    if (totalBytesRead >= maxTotalBytes) break;
     let content;
     try {
-      content = readContainedFileSync(targetRoot, relPath);
+      const limit = Math.min(MAX_SCAN_FILE_BYTES, maxTotalBytes - totalBytesRead);
+      content = readContainedFileSync(targetRoot, relPath, limit);
     } catch (err) {
       if (err && /exceeds maxBytes/i.test(err.message)) continue;
       throw err;
     }
+    totalBytesRead += Buffer.byteLength(content, 'utf8');
+    if (isBinaryContent(content) || isMinifiedText(content, maxLineLength)) continue;
 
     // Only inspect YAML files that look like Prometheus rule files (`groups:` + `rules:`/`alert:`).
     if (!/^\s*groups\s*:/m.test(content) || !/^\s*(?:rules|-\s*alert)\s*:/m.test(content)) {
@@ -1358,8 +1407,8 @@ function computeSloBurnRates(sloTargets = {}, opts = {}) {
   let prometheusAlerts = { scanned: 0, valid: 0 };
   if (opts && opts.targetDir) {
     const resolvedRoot = path.resolve(opts.targetDir);
-    const files = Array.isArray(opts.files) ? opts.files : collectFilesSafe(resolvedRoot);
-    const promRes = validatePrometheusAlertRules(resolvedRoot, files);
+    const files = Array.isArray(opts.files) ? opts.files : collectFilesSafe(resolvedRoot, opts);
+    const promRes = validatePrometheusAlertRules(resolvedRoot, files, opts);
     prometheusAlerts = { scanned: promRes.scanned, valid: promRes.valid };
     findings.push(...promRes.findings);
   }
@@ -1414,18 +1463,29 @@ function extractTfJsonResources(jsonObj, relPath) {
  */
 function auditRetentionTtls(targetDir, opts = {}) {
   const resolvedRoot = path.resolve(targetDir || '.');
-  const files = Array.isArray(opts.files) ? opts.files : collectFilesSafe(resolvedRoot);
-  const tfFiles = files.filter((f) => /\.(?:tf|tf\.json)$/i.test(f) && !isNonIacPath(f));
+  const deadlineMs = Number.isFinite(Number(opts && opts.deadlineMs)) ? Number(opts.deadlineMs) : null;
+  const maxTotalBytes =
+    Number.isInteger(opts && opts.maxTotalBytes) && opts.maxTotalBytes > 0
+      ? opts.maxTotalBytes
+      : DEFAULT_MAX_TOTAL_BYTES;
+  const files = Array.isArray(opts.files) ? opts.files : collectFilesSafe(resolvedRoot, opts);
+  const tfFiles = files.filter((f) => /\.(?:tf|tf\.json)$/i.test(f) && !isNonIacPath(f) && !isSkippedLockOrMinifiedFile(f));
 
   const allBlocks = [];
+  let totalBytesRead = 0;
   for (const relPath of tfFiles) {
+    if (deadlineMs !== null && Date.now() >= deadlineMs) break;
+    if (totalBytesRead >= maxTotalBytes) break;
     let content;
     try {
-      content = readContainedFileSync(resolvedRoot, relPath);
+      const limit = Math.min(MAX_SCAN_FILE_BYTES, maxTotalBytes - totalBytesRead);
+      content = readContainedFileSync(resolvedRoot, relPath, limit);
     } catch (err) {
       if (err && /exceeds maxBytes/i.test(err.message)) continue;
       throw err;
     }
+    totalBytesRead += Buffer.byteLength(content, 'utf8');
+    if (isBinaryContent(content)) continue;
 
     if (/\.tf\.json$/i.test(relPath)) {
       try {
@@ -1537,8 +1597,27 @@ function auditRetentionTtls(targetDir, opts = {}) {
 // 5. Offline SLSA v1.0 Provenance Validator
 // ---------------------------------------------------------------------------
 
-function validateAgainstJsonSchemaSubset(value, schema, jsonPath, errors) {
+const MAX_SCHEMA_WALK_DEPTH = 32;
+const MAX_SCHEMA_WALK_NODES = 10000;
+const MAX_SCHEMA_PATTERN_LENGTH = 512;
+const MAX_SCHEMA_VALUE_PATTERN_TEST_LENGTH = 8192;
+
+function validateAgainstJsonSchemaSubset(
+  value,
+  schema,
+  jsonPath,
+  errors,
+  seen = new WeakSet(),
+  state = { nodes: 0 },
+  depth = 0
+) {
   if (!isPlainObject(schema)) return;
+  if (depth > MAX_SCHEMA_WALK_DEPTH || state.nodes >= MAX_SCHEMA_WALK_NODES) return;
+  state.nodes += 1;
+  if (value && typeof value === 'object') {
+    if (seen.has(value)) return;
+    seen.add(value);
+  }
 
   if (schema.type) {
     const expectedTypes = Array.isArray(schema.type) ? schema.type : [schema.type];
@@ -1570,7 +1649,11 @@ function validateAgainstJsonSchemaSubset(value, schema, jsonPath, errors) {
     if (Number.isInteger(schema.minLength) && value.length < schema.minLength) {
       errors.push(`${jsonPath}: length must be >= ${schema.minLength}`);
     }
-    if (typeof schema.pattern === 'string') {
+    if (
+      typeof schema.pattern === 'string' &&
+      schema.pattern.length <= MAX_SCHEMA_PATTERN_LENGTH &&
+      value.length <= MAX_SCHEMA_VALUE_PATTERN_TEST_LENGTH
+    ) {
       try {
         const re = new RegExp(schema.pattern);
         if (!re.test(value)) {
@@ -1588,7 +1671,8 @@ function validateAgainstJsonSchemaSubset(value, schema, jsonPath, errors) {
     }
     if (isPlainObject(schema.items)) {
       for (let i = 0; i < value.length; i += 1) {
-        validateAgainstJsonSchemaSubset(value[i], schema.items, `${jsonPath}[${i}]`, errors);
+        if (state.nodes >= MAX_SCHEMA_WALK_NODES) break;
+        validateAgainstJsonSchemaSubset(value[i], schema.items, `${jsonPath}[${i}]`, errors, seen, state, depth + 1);
       }
     }
   }
@@ -1603,8 +1687,17 @@ function validateAgainstJsonSchemaSubset(value, schema, jsonPath, errors) {
     }
     if (isPlainObject(schema.properties)) {
       for (const [propKey, propSchema] of Object.entries(schema.properties)) {
+        if (state.nodes >= MAX_SCHEMA_WALK_NODES) break;
         if (Object.prototype.hasOwnProperty.call(value, propKey) && value[propKey] !== undefined) {
-          validateAgainstJsonSchemaSubset(value[propKey], propSchema, `${jsonPath}.${propKey}`, errors);
+          validateAgainstJsonSchemaSubset(
+            value[propKey],
+            propSchema,
+            `${jsonPath}.${propKey}`,
+            errors,
+            seen,
+            state,
+            depth + 1
+          );
         }
       }
     }
@@ -1615,7 +1708,11 @@ function selectSlsaSchema(schemasMap) {
   if (!isPlainObject(schemasMap)) return null;
   const entries = Object.entries(schemasMap);
   if (entries.length === 0) return null;
-  const preferred = entries.find(([k]) => /slsa.*v?1/i.test(k) || /provenance/i.test(k));
+  const preferred = entries.find(([k]) => {
+    const lower = String(k).toLowerCase();
+    const slsaIdx = lower.indexOf('slsa');
+    return (slsaIdx !== -1 && /v?1/.test(lower.slice(slsaIdx + 4))) || lower.includes('provenance');
+  });
   const [key, meta] = preferred || entries[0];
   return { key, meta };
 }

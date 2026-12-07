@@ -168,54 +168,144 @@ function extractDeployTargets(text) {
   return Array.from(found);
 }
 
+const MAX_BRACKET_SCAN_CHARS = 8192;
+const MAX_JSON_WALK_DEPTH = 32;
+const MAX_JSON_WALK_NODES = 10000;
+
+function hasKeyBracketMatch(text, keyRe, itemRe) {
+  const re = new RegExp(keyRe.source, keyRe.flags.includes('g') ? keyRe.flags : `${keyRe.flags}g`);
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const start = m.index + m[0].length;
+    const endLimit = Math.min(text.length, start + MAX_BRACKET_SCAN_CHARS);
+    const closeIdx = text.indexOf(']', start);
+    const sliceEnd = closeIdx !== -1 && closeIdx <= endLimit ? closeIdx : endLimit;
+    const inside = text.slice(start, sliceEnd);
+    if (itemRe.test(inside)) return true;
+    if (closeIdx !== -1 && closeIdx >= re.lastIndex) {
+      re.lastIndex = closeIdx + 1;
+    }
+  }
+  return false;
+}
+
+function hasYamlWildcardList(text, keyName) {
+  const lines = text.split(/\r?\n/);
+  const keyRe = new RegExp(`^(\\s*)${keyName}\\s*:\\s*(?:#.*)?$`, 'i');
+  for (let i = 0; i < lines.length; i += 1) {
+    const km = keyRe.exec(lines[i]);
+    if (!km) continue;
+    const baseIndent = km[1].length;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const raw = lines[j];
+      const trimmed = raw.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const indent = raw.length - raw.trimStart().length;
+      if (indent < baseIndent || (indent === baseIndent && !trimmed.startsWith('-'))) {
+        break;
+      }
+      if (!trimmed.startsWith('-')) break;
+      const itemVal = trimmed.slice(1).trim();
+      if (/^["']?\*["']?(?:\s+#.*|\s*)$/.test(itemVal)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 // 1. IAM Wildcard Scanner (IaC-Reproducible gate)
 function findIamWildcard(text) {
   const s = String(text || '');
   if (!s) return null;
 
-  // JSON IAM Action: "*" or Action: ["*"] or Action: ["*:*"]
-  if (/["']Action["']\s*:\s*(?:["']\*(?::\*)?["']|\[\s*(?:[^\]\n]*,\s*)?["']\*(?::\*)?["'])/i.test(s)) {
-    return 'IAM wildcard Action ("*" or "*:*") detected — scope permissions to least-privilege actions';
-  }
+  const hasStar = s.includes('*');
 
-  // HCL / Terraform aws_iam_policy_document actions = ["*"] or ["*:*"]
-  if (/\bactions\s*=\s*\[\s*(?:[^\]]*,\s*)?["']\*(?::\*)?["']/i.test(s)) {
-    return 'Terraform IAM wildcard actions = ["*"] detected — scope permissions to explicit actions';
-  }
+  if (hasStar) {
+    // JSON IAM Action: "*" or Action: ["*"] or Action: ["*:*"]
+    if (
+      /["']Action["']\s*:\s*["']\*(?::\*)?["']/i.test(s) ||
+      hasKeyBracketMatch(s, /["']Action["']\s*:\s*\[/i, /(?:^|[\s,])["']\*(?::\*)?["']/)
+    ) {
+      return 'IAM wildcard Action ("*" or "*:*") detected — scope permissions to least-privilege actions';
+    }
 
-  // Explicit quoted or YAML *:* wildcard action
-  if (/(?:["']\*:\*["']|\bAction\b[^\n]*\*:\*|\bactions\b[^\n]*\*:\*|-\s*\*:\*(?:\s|$))/i.test(s)) {
-    return 'IAM wildcard "*:*" detected — replace with least-privilege service actions';
-  }
+    // HCL / Terraform aws_iam_policy_document actions = ["*"] or ["*:*"]
+    if (hasKeyBracketMatch(s, /\bactions\s*=\s*\[/i, /(?:^|[\s,])["']\*(?::\*)?["']/)) {
+      return 'Terraform IAM wildcard actions = ["*"] detected — scope permissions to explicit actions';
+    }
 
-  // Service-level wildcard (e.g. "s3:*") paired with wildcard Resource "*"
-  if (
-    /["']Action["']\s*:\s*(?:["'][a-z0-9-]+:\*["']|\[\s*[^\]]*["'][a-z0-9-]+:\*["'][^\]]*\])/i.test(s) &&
-    /["']Resource["']\s*:\s*(?:["']\*["']|\[\s*["']\*["']\s*\])/i.test(s)
-  ) {
-    return 'IAM service wildcard ("<svc>:*") paired with Resource "*" detected — scope both action and resource ARN';
+    // Explicit quoted or YAML *:* wildcard action (O(N) per-line check)
+    if (s.includes('*:*')) {
+      if (/["']\*:\*["']/.test(s)) {
+        return 'IAM wildcard "*:*" detected — replace with least-privilege service actions';
+      }
+      for (const line of s.split(/\r?\n/)) {
+        if (!line.includes('*:*')) continue;
+        const mAction = /\bactions?\b/i.exec(line);
+        if (mAction && line.indexOf('*:*', mAction.index + mAction[0].length) !== -1) {
+          return 'IAM wildcard "*:*" detected — replace with least-privilege service actions';
+        }
+        if (/-\s*\*:\*(?:\s|$)/.test(line)) {
+          return 'IAM wildcard "*:*" detected — replace with least-privilege service actions';
+        }
+      }
+    }
+
+    // Service-level wildcard (e.g. "s3:*") paired with wildcard Resource "*"
+    const hasServiceWildcardAction =
+      /["']Action["']\s*:\s*["'][a-z0-9-]+:\*["']/i.test(s) ||
+      hasKeyBracketMatch(s, /["']Action["']\s*:\s*\[/i, /["'][a-z0-9-]+:\*["']/i);
+    if (
+      hasServiceWildcardAction &&
+      /["']Resource["']\s*:\s*(?:["']\*["']|\[\s*["']\*["']\s*\])/i.test(s)
+    ) {
+      return 'IAM service wildcard ("<svc>:*") paired with Resource "*" detected — scope both action and resource ARN';
+    }
   }
 
   // Unmanaged AWS AdministratorAccess managed policy attachment
-  if (
-    /arn:aws(?:-us-gov)?:iam::aws:policy\/AdministratorAccess\b/i.test(s) ||
-    /\b(?:policy_arn|managed_policy_arns|role|PolicyName)\b[^\n]*["']AdministratorAccess["']/i.test(s)
-  ) {
-    return 'Unmanaged AdministratorAccess wildcard policy detected — grant least-privilege scoped IAM policy';
+  if (s.includes('AdministratorAccess') || /administratoraccess/i.test(s)) {
+    if (/arn:aws(?:-us-gov)?:iam::aws:policy\/AdministratorAccess\b/i.test(s)) {
+      return 'Unmanaged AdministratorAccess wildcard policy detected — grant least-privilege scoped IAM policy';
+    }
+    for (const line of s.split(/\r?\n/)) {
+      const mAdmin = /["']AdministratorAccess["']/i.exec(line);
+      if (!mAdmin) continue;
+      const prefix = line.slice(0, mAdmin.index);
+      if (/\b(?:policy_arn|managed_policy_arns|role|PolicyName)\b/i.test(prefix)) {
+        return 'Unmanaged AdministratorAccess wildcard policy detected — grant least-privilege scoped IAM policy';
+      }
+    }
   }
 
   // Kubernetes RBAC wildcard: verbs ["*"] + resources ["*"] (inline or YAML list)
-  const hasWildcardVerbs =
-    /\bverbs\s*:\s*\[[^\]]*["']\*["'][^\]]*\]/i.test(s) ||
-    /\bverbs\s*:\s*\n(?:\s*-\s*[^\n]+\n)*?\s*-\s*["']?\*["']?(?:\s|$)/i.test(s);
-  const hasWildcardResources =
-    /\bresources\s*:\s*\[[^\]]*["']\*["'][^\]]*\]/i.test(s) ||
-    /\bresources\s*:\s*\n(?:\s*-\s*[^\n]+\n)*?\s*-\s*["']?\*["']?(?:\s|$)/i.test(s);
-  if (hasWildcardVerbs && hasWildcardResources) {
-    return 'Kubernetes RBAC wildcard (verbs: ["*"] + resources: ["*"]) detected — scope to exact verbs and resources';
+  if (hasStar) {
+    const hasWildcardVerbs =
+      hasKeyBracketMatch(s, /\bverbs\s*:\s*\[/i, /["']\*["']/) ||
+      hasYamlWildcardList(s, 'verbs');
+    if (hasWildcardVerbs) {
+      const hasWildcardResources =
+        hasKeyBracketMatch(s, /\bresources\s*:\s*\[/i, /["']\*["']/) ||
+        hasYamlWildcardList(s, 'resources');
+      if (hasWildcardResources) {
+        return 'Kubernetes RBAC wildcard (verbs: ["*"] + resources: ["*"]) detected — scope to exact verbs and resources';
+      }
+    }
   }
 
   return null;
+}
+
+function matchOrderedInSegment(segment, regexList) {
+  let cursor = 0;
+  for (const re of regexList) {
+    const sub = segment.slice(cursor);
+    const m = re.exec(sub);
+    if (!m) return false;
+    cursor += m.index + m[0].length;
+  }
+  return true;
 }
 
 // 2. ClickOps / Destructive Unreviewed Command Scanner
@@ -223,63 +313,82 @@ function findClickOpsCommand(cmd) {
   const s = String(cmd || '').trim();
   if (!s) return null;
 
-  // terraform/tofu apply -auto-approve without a saved plan file
-  const tfApply = /\b(?:terraform|tofu)\s+(?:(?:-chdir=\S+|-[a-zA-Z0-9-]+\s+\S+)\s+)*apply\b([^\n;|&]*)/i.exec(s);
-  if (tfApply) {
-    const rest = tfApply[1] || '';
-    if (/(?:^|\s)-{1,2}auto-approve(?:\s|$|=true)/i.test(rest)) {
-      const hasPlanFile = /(?:^|\s)[^\s-][^\s]*\.(?:tfplan|plan|out)\b/i.test(rest);
-      if (!hasPlanFile) {
-        return 'ClickOps blocked: unreviewed "terraform/tofu apply -auto-approve" without saved plan file — run plan first';
+  const hasDryRun = /--dry-run\b/i.test(s);
+  const segments = s.split(/[\n;|&]+/);
+
+  for (const rawSeg of segments) {
+    const seg = rawSeg.trim();
+    if (!seg) continue;
+
+    // terraform/tofu apply -auto-approve without a saved plan file
+    const tfHead = /\b(?:terraform|tofu)\s+/i.exec(seg);
+    if (tfHead) {
+      const afterTf = seg.slice(tfHead.index + tfHead[0].length);
+      const applyMatch = /(?:^|\s)apply\b/i.exec(afterTf);
+      if (applyMatch) {
+        const beforeApply = afterTf.slice(0, applyMatch.index).trim();
+        const flagsValid =
+          !beforeApply ||
+          beforeApply.split(/\s+/).every((tok, idx, arr) => {
+            if (/^-chdir=\S+$/i.test(tok)) return true;
+            if (/^-[a-zA-Z0-9-]+$/.test(tok)) return idx + 1 < arr.length;
+            return idx > 0 && /^-[a-zA-Z0-9-]+$/.test(arr[idx - 1]);
+          });
+        if (flagsValid) {
+          const rest = afterTf.slice(applyMatch.index + applyMatch[0].length);
+          if (/(?:^|\s)-{1,2}auto-approve(?:\s|$|=true)/i.test(rest)) {
+            const hasPlanFile = /(?:^|\s)[^\s-][^\s]*\.(?:tfplan|plan|out)\b/i.test(rest);
+            if (!hasPlanFile) {
+              return 'ClickOps blocked: unreviewed "terraform/tofu apply -auto-approve" without saved plan file — run plan first';
+            }
+          }
+        }
+      }
+      // terraform/tofu destroy -auto-approve
+      if (matchOrderedInSegment(seg, [/\b(?:terraform|tofu)\s+destroy\b/i, /-{1,2}auto-approve\b/i])) {
+        return 'ClickOps blocked: unreviewed "terraform/tofu destroy -auto-approve" — require explicit plan review';
       }
     }
-  }
 
-  // terraform/tofu destroy -auto-approve
-  if (/\b(?:terraform|tofu)\s+destroy\b[^\n;|&]*-{1,2}auto-approve\b/i.test(s)) {
-    return 'ClickOps blocked: unreviewed "terraform/tofu destroy -auto-approve" — require explicit plan review';
-  }
+    // kubectl live mutation / destructive deletes
+    const kubeMatch = /\bkubectl\s+/i.exec(seg);
+    if (kubeMatch) {
+      const afterKube = seg.slice(kubeMatch.index + kubeMatch[0].length);
+      if (/(?:^|\s)edit\b/i.test(afterKube)) {
+        return 'ClickOps blocked: "kubectl edit" mutates live cluster state out-of-band — apply versioned IaC instead';
+      }
+      if (/(?:^|\s)delete\s+(?:ns|namespaces?)\b/i.test(afterKube)) {
+        return 'ClickOps blocked: destructive "kubectl delete namespace/ns" — require declarative review and rollback plan';
+      }
+      if (!hasDryRun && matchOrderedInSegment(afterKube, [/(?:^|\s)delete\b/i, /--force\b/i])) {
+        return 'ClickOps blocked (Hard Human Gate): destructive "kubectl delete --force" — require verbatim diff and human sign-off even under Autopilot';
+      }
+    }
 
-  // kubectl edit live cluster mutation
-  if (/\bkubectl\s+(?:[^\n;|&]*\s+)?edit\b/i.test(s)) {
-    return 'ClickOps blocked: "kubectl edit" mutates live cluster state out-of-band — apply versioned IaC instead';
-  }
+    // aws ... delete-* with --force without --dry-run
+    if (
+      !hasDryRun &&
+      matchOrderedInSegment(seg, [/\baws\b/i, /\bdelete-[a-z0-9-]+\b/i, /--force(?:-[a-z0-9-]+)?\b/i])
+    ) {
+      return 'ClickOps blocked: destructive "aws ... delete-* --force" without --dry-run — validate declaratively first';
+    }
 
-  // kubectl delete namespace / ns
-  if (/\bkubectl\s+(?:[^\n;|&]*\s+)?delete\s+(?:ns|namespaces?)\b/i.test(s)) {
-    return 'ClickOps blocked: destructive "kubectl delete namespace/ns" — require declarative review and rollback plan';
-  }
+    // pulumi destroy --yes / -y or cdk destroy --force / -f (Hard Human Gate bypass)
+    if (matchOrderedInSegment(seg, [/\bpulumi\s+destroy\b/i, /(?:--yes|\s-y\b)/i])) {
+      return 'ClickOps blocked (Hard Human Gate): unreviewed "pulumi destroy --yes" — require verbatim preview stdout and human sign-off even under Autopilot';
+    }
+    if (matchOrderedInSegment(seg, [/\bcdk\s+destroy\b/i, /(?:--force|\s-f\b)/i])) {
+      return 'ClickOps blocked (Hard Human Gate): unreviewed "cdk destroy --force" — require verbatim diff stdout and human sign-off even under Autopilot';
+    }
 
-  // aws ... delete-* with --force without --dry-run
-  if (
-    /\baws\b[^\n;|&]*\bdelete-[a-z0-9-]+\b[^\n;|&]*--force(?:-[a-z0-9-]+)?\b/i.test(s) &&
-    !/--dry-run\b/i.test(s)
-  ) {
-    return 'ClickOps blocked: destructive "aws ... delete-* --force" without --dry-run — validate declaratively first';
-  }
-
-  // pulumi destroy --yes / -y or cdk destroy --force / -f (Hard Human Gate bypass)
-  if (/\bpulumi\s+destroy\b[^\n;|&]*(?:--yes|\s-y\b)/i.test(s)) {
-    return 'ClickOps blocked (Hard Human Gate): unreviewed "pulumi destroy --yes" — require verbatim preview stdout and human sign-off even under Autopilot';
-  }
-  if (/\bcdk\s+destroy\b[^\n;|&]*(?:--force|\s-f\b)/i.test(s)) {
-    return 'ClickOps blocked (Hard Human Gate): unreviewed "cdk destroy --force" — require verbatim diff stdout and human sign-off even under Autopilot';
-  }
-
-  // kubectl delete ... --force without --dry-run (Hard Human Gate)
-  if (
-    /\bkubectl\s+(?:[^\n;|&]*\s+)?delete\b[^\n;|&]*--force\b/i.test(s) &&
-    !/--dry-run\b/i.test(s)
-  ) {
-    return 'ClickOps blocked (Hard Human Gate): destructive "kubectl delete --force" — require verbatim diff and human sign-off even under Autopilot';
-  }
-
-  // Destructive DB migration/drop bypasses (Hard Human Gate even under Autopilot)
-  if (
-    /\bprisma\s+(?:migrate\s+reset[^\n;|&]*--force|db\s+push[^\n;|&]*--force-reset)\b/i.test(s) ||
-    /\b(?:rails|rake|sequelize(?:-cli)?)\s+db:drop\b/i.test(s)
-  ) {
-    return 'ClickOps blocked (Hard Human Gate): destructive database migration/drop requires verbatim migration plan and explicit human sign-off even under Autopilot';
+    // Destructive DB migration/drop bypasses (Hard Human Gate even under Autopilot)
+    if (
+      matchOrderedInSegment(seg, [/\bprisma\s+migrate\s+reset\b/i, /--force\b/i]) ||
+      matchOrderedInSegment(seg, [/\bprisma\s+db\s+push\b/i, /--force-reset\b/i]) ||
+      /\b(?:rails|rake|sequelize(?:-cli)?)\s+db:drop\b/i.test(seg)
+    ) {
+      return 'ClickOps blocked (Hard Human Gate): destructive database migration/drop requires verbatim migration plan and explicit human sign-off even under Autopilot';
+    }
   }
 
   return null;
@@ -317,12 +426,17 @@ function findUnboundedFinOps(text) {
   }
 
   // Unpinned :latest container image tags (Dockerfiles, K8s, Helm, Compose, TF)
-  if (
-    /^\s*FROM\s+[^\s#]+:latest(?:\s|$)/im.test(s) ||
-    /\bimage\s*[:=]\s*["']?[^\s"'#]+:latest["']?(?:\s|$|,|\})/im.test(s) ||
-    /\bdocker\s+(?:pull|run)\s+[^\n]*:latest(?:\s|$)/im.test(s)
-  ) {
-    return 'IaC violation: unpinned ":latest" container image tag detected — pin an immutable tag or @sha256 digest';
+  if (/:latest/i.test(s)) {
+    for (const line of s.split(/\r?\n/)) {
+      if (!/:latest/i.test(line)) continue;
+      if (
+        /^\s*FROM\s+[^\s#]+:latest(?:\s|$)/i.test(line) ||
+        /\bimage\s*[:=]\s*["']?[^\s"'#]+:latest["']?(?:\s|$|,|\})/i.test(line) ||
+        matchOrderedInSegment(line, [/\bdocker\s+(?:pull|run)\s+/i, /:latest(?:\s|$)/i])
+      ) {
+        return 'IaC violation: unpinned ":latest" container image tag detected — pin an immutable tag or @sha256 digest';
+      }
+    }
   }
 
   return null;
@@ -425,29 +539,51 @@ function findUnsafeWeightFormat(text, filePath = '') {
   }
 
   // Packaging or referencing .pkl / .joblib / .pt / .pth model artifacts in manifests, Dockerfiles, or code
-  if (
-    /(?:["'][^"'\s]+\.(?:pkl|pickle|joblib|pt|pth)["']|\b(?:model|weight|weights|checkpoint|artifact|weights_path|model_path|format)\b[^\n]{0,40}\.(?:pkl|pickle|joblib|pt|pth)\b|(?:COPY|ADD)\s+[^\n]*\.(?:pkl|pickle|joblib|pt|pth)\b)/i.test(s)
-  ) {
-    return 'DomainCraft INV-DC-09 violation: unsafe executable weight format (.pkl/.joblib/.pt) referenced — use safetensors, GGUF, ONNX, or JSON';
+  if (/\.(?:pkl|pickle|joblib|pt|pth)\b/i.test(s)) {
+    for (const line of s.split(/\r?\n/)) {
+      if (!/\.(?:pkl|pickle|joblib|pt|pth)\b/i.test(line)) continue;
+      if (
+        /(?:["'][^"'\s]+\.(?:pkl|pickle|joblib|pt|pth)["']|\b(?:model|weight|weights|checkpoint|artifact|weights_path|model_path|format)\b[^\n]{0,40}\.(?:pkl|pickle|joblib|pt|pth)\b)/i.test(line) ||
+        matchOrderedInSegment(line, [/\b(?:COPY|ADD)\s+/i, /\.(?:pkl|pickle|joblib|pt|pth)\b/i])
+      ) {
+        return 'DomainCraft INV-DC-09 violation: unsafe executable weight format (.pkl/.joblib/.pt) referenced — use safetensors, GGUF, ONNX, or JSON';
+      }
+    }
   }
 
   return null;
 }
 
-function collectNumericFieldValues(obj, keyNames, out = []) {
+function collectNumericFieldValues(
+  obj,
+  keyNames,
+  out = [],
+  seen = new WeakSet(),
+  state = { nodes: 0 },
+  depth = 0
+) {
+  if (depth > MAX_JSON_WALK_DEPTH || state.nodes >= MAX_JSON_WALK_NODES) return out;
   if (!obj || typeof obj !== 'object') return out;
+  if (seen.has(obj)) return out;
+  seen.add(obj);
+  state.nodes += 1;
+
   if (Array.isArray(obj)) {
-    for (const item of obj) collectNumericFieldValues(item, keyNames, out);
+    for (const item of obj) {
+      if (state.nodes >= MAX_JSON_WALK_NODES) break;
+      collectNumericFieldValues(item, keyNames, out, seen, state, depth + 1);
+    }
     return out;
   }
   for (const [k, v] of Object.entries(obj)) {
+    if (state.nodes >= MAX_JSON_WALK_NODES) break;
     const lk = k.toLowerCase();
     if (keyNames.has(lk)) {
       const n = Number(v);
       if (Number.isFinite(n)) out.push({ key: k, value: n });
     }
     if (v && typeof v === 'object') {
-      collectNumericFieldValues(v, keyNames, out);
+      collectNumericFieldValues(v, keyNames, out, seen, state, depth + 1);
     }
   }
   return out;
@@ -624,10 +760,15 @@ function findSovereignChainViolation(text, posture = 'commercial') {
     return `DomainCraft INV-DC-10 Weight Taint violation: pushing regulated ${normPosture.toUpperCase()} weights/datasets to external public hub is forbidden`;
   }
 
-  if (
-    /\b(?:s3:\/\/public-|gs:\/\/public-|aws\s+s3\s+(?:cp|sync)\b[^\n]*(?:us-east-1|us-west-2|public-))\b/i.test(s)
-  ) {
+  if (/\b(?:s3:\/\/public-|gs:\/\/public-)/i.test(s)) {
     return `DomainCraft INV-DC-10 Weight Taint violation: exporting artifacts to public/commercial bucket from regulated ${normPosture.toUpperCase()} enclave is forbidden`;
+  }
+  if (/\baws\b/i.test(s) && /\bs3\b/i.test(s)) {
+    for (const line of s.split(/\r?\n/)) {
+      if (matchOrderedInSegment(line, [/\baws\s+s3\s+(?:cp|sync)\b/i, /(?:us-east-1|us-west-2|public-)/i])) {
+        return `DomainCraft INV-DC-10 Weight Taint violation: exporting artifacts to public/commercial bucket from regulated ${normPosture.toUpperCase()} enclave is forbidden`;
+      }
+    }
   }
 
   return null;

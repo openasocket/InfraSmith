@@ -11,7 +11,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const {
-  assertNotSymlinkIfExists,
+  DEFAULT_MAX_SCAN_DEPTH,
+  DEFAULT_MAX_TOTAL_BYTES,
+  DEFAULT_MAX_LINE_LENGTH,
+  isSkippedLockOrMinifiedFile,
+  isBinaryContent,
+  isMinifiedText,
+  walkDirectorySafeSync,
   assertNoSymlinkSegments,
   readFileSafeSync,
   readJsonObjectSafeSync,
@@ -77,7 +83,7 @@ const COMPOSE_BASE_RE = /^(?:docker-)?compose(?:\.[a-z0-9._-]+)?\.ya?ml$/i;
 const HELM_VALUES_BASE_RE = /^values(?:\.[a-z0-9._-]+|-[a-z0-9._-]+)?\.ya?ml$/i;
 const YAML_EXT_RE = /\.ya?ml$/i;
 const MIGRATION_FILE_RE =
-  /(?:(?:^|\/)migrations\/.+\.(?:sql|ts|js|mjs|cjs|py)|(?:^|\/)alembic\/versions\/[^/]+\.py)$/i;
+  /^(?:(?!migrations\/)[^/]+\/)*migrations\/.+\.(?:sql|ts|js|mjs|cjs|py)$|^(?:(?!alembic\/versions\/)[^/]+\/)*alembic\/versions\/[^/]+\.py$/i;
 const EXPAND_CONTRACT_MARKER_RE =
   /(?:expand[-_/ ]?contract|infrasmith:allow-contract|zero-downtime-ok|contract-phase)/i;
 const PLACEHOLDER_ROLLBACK_RE = /^(?:none|n\/a|na|todo|tbd|manual|unset|null|-)$/i;
@@ -143,43 +149,16 @@ function readContainedFileSync(targetRoot, relPath, maxBytes = MAX_SCAN_FILE_BYT
   }
 }
 
-function collectRolloutTargetFiles(targetRoot) {
-  const rootStat = assertNotSymlinkIfExists(targetRoot, 'target directory');
-  if (!rootStat || !rootStat.isDirectory()) {
-    throw new Error(`Audit target directory does not exist or is not a directory: ${targetRoot}`);
-  }
-
-  const allFiles = [];
-  const stack = [''];
-
-  while (stack.length > 0) {
-    const relDir = stack.pop();
-    const absDir = relDir ? path.join(targetRoot, relDir) : targetRoot;
-    const entries = fs.readdirSync(absDir).sort();
-
-    for (const name of entries) {
-      const relPath = relDir ? `${relDir}/${name}` : name;
-      const absPath = path.join(absDir, name);
-      const st = fs.lstatSync(absPath);
-
-      if (st.isSymbolicLink()) {
-        throw new Error(`Refusing symlink in audit target: ${relPath}`);
-      }
-
-      if (st.isDirectory()) {
-        if (SKIPPED_DIRS.has(name)) continue;
-        if (SKIPPED_REL_DIR_PREFIXES.includes(relPath)) continue;
-        stack.push(relPath);
-      } else if (st.isFile()) {
-        allFiles.push(relPath);
-        if (allFiles.length >= MAX_SCANNED_FILES) {
-          return { files: allFiles, truncatedWalk: true };
-        }
-      }
-    }
-  }
-
-  return { files: allFiles, truncatedWalk: false };
+function collectRolloutTargetFiles(targetRoot, opts = {}) {
+  return walkDirectorySafeSync(targetRoot, {
+    label: 'target directory',
+    maxFiles: Number.isInteger(opts && opts.maxFiles) && opts.maxFiles > 0 ? opts.maxFiles : MAX_SCANNED_FILES,
+    maxDepth: Number.isInteger(opts && opts.maxDepth) && opts.maxDepth > 0 ? opts.maxDepth : DEFAULT_MAX_SCAN_DEPTH,
+    deadlineMs: opts && opts.deadlineMs,
+    skippedDirs: SKIPPED_DIRS,
+    skippedRelPrefixes: SKIPPED_REL_DIR_PREFIXES,
+    symlinkErrorPrefix: 'Refusing symlink in audit target',
+  });
 }
 
 function hasNonManifestPrefix(relPath) {
@@ -808,6 +787,24 @@ function hasNearbyExpandContractMarker(rawLines, lineNum) {
   return false;
 }
 
+function hasOrderedMatch(text, firstRe, secondRe) {
+  const m1 = firstRe.exec(text);
+  if (!m1) return false;
+  return secondRe.test(text.slice(m1.index + m1[0].length));
+}
+
+function hasAddNotNullWithoutDefaultInLine(line) {
+  for (const clause of line.split(/[,;]/)) {
+    const mAdd = /\bADD\s+(?:COLUMN\s+)?/i.exec(clause);
+    if (!mAdd) continue;
+    const rest = clause.slice(mAdd.index + mAdd[0].length);
+    if (/\bNOT\s+NULL\b/i.test(rest) && !/\bDEFAULT\b/i.test(rest)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function auditSqlStatements(relPath, content) {
   const findings = [];
   const rawLines = String(content || '').split(/\r?\n/);
@@ -875,7 +872,7 @@ function auditSqlStatements(relPath, content) {
     }
 
     if (
-      /\bALTER\s+COLUMN\b[\s\S]*?\b(?:SET\s+DATA\s+)?TYPE\b/i.test(text) ||
+      hasOrderedMatch(text, /\bALTER\s+COLUMN\b/i, /\b(?:SET\s+DATA\s+)?TYPE\b/i) ||
       /\bMODIFY\s+COLUMN\b/i.test(text)
     ) {
       if (!hasNearbyExpandContractMarker(rawLines, line)) {
@@ -1008,8 +1005,8 @@ function auditCodeMigrationContent(relPath, content) {
     }
 
     if (
-      (/\balter_column\s*\(.*\btype_\s*=/i.test(trimmed) ||
-        /\bALTER\s+COLUMN\b.*\b(?:SET\s+DATA\s+)?TYPE\b/i.test(trimmed)) &&
+      (hasOrderedMatch(trimmed, /\balter_column\s*\(/i, /\btype_\s*=/i) ||
+        hasOrderedMatch(trimmed, /\bALTER\s+COLUMN\b/i, /\b(?:SET\s+DATA\s+)?TYPE\b/i)) &&
       !hasNearbyExpandContractMarker(rawLines, lineNum)
     ) {
       findings.push(
@@ -1026,9 +1023,9 @@ function auditCodeMigrationContent(relPath, content) {
     }
 
     if (
-      (/\badd_column\s*\(.*\bnullable\s*=\s*False\b/i.test(trimmed) &&
+      (hasOrderedMatch(trimmed, /\badd_column\s*\(/i, /\bnullable\s*=\s*False\b/i) &&
         !/\bserver_default\s*=/i.test(trimmed)) ||
-      (/\bADD\s+(?:COLUMN\s+)?[^,;]*\bNOT\s+NULL\b/i.test(trimmed) && !/\bDEFAULT\b/i.test(trimmed))
+      hasAddNotNullWithoutDefaultInLine(trimmed)
     ) {
       findings.push(
         makeRolloutFinding({
@@ -1079,16 +1076,53 @@ function auditRolloutReadiness(targetDir, opts = {}) {
   const targetRoot = path.resolve(targetDir || '.');
   const runRollout = opts.runRollout !== false;
   const runMigrations = opts.runMigrations !== false;
+  const deadlineMs =
+    Number.isFinite(Number(opts.deadlineMs)) && Number(opts.deadlineMs) > 0
+      ? Number(opts.deadlineMs)
+      : Number.isFinite(Number(opts.timeoutMs)) && Number(opts.timeoutMs) > 0
+        ? Date.now() + Number(opts.timeoutMs)
+        : null;
+  const maxTotalBytes =
+    Number.isInteger(opts.maxTotalBytes) && opts.maxTotalBytes > 0
+      ? opts.maxTotalBytes
+      : DEFAULT_MAX_TOTAL_BYTES;
+  const maxLineLength =
+    Number.isInteger(opts.maxLineLength) && opts.maxLineLength > 0
+      ? opts.maxLineLength
+      : DEFAULT_MAX_LINE_LENGTH;
 
-  const files = Array.isArray(opts.files)
-    ? opts.files
-    : collectRolloutTargetFiles(targetRoot).files;
+  const walkRes = Array.isArray(opts.files)
+    ? { files: opts.files, timedOut: false, truncatedWalk: false }
+    : collectRolloutTargetFiles(targetRoot, {
+        maxFiles: opts.maxFiles,
+        maxDepth: opts.maxDepth,
+        deadlineMs,
+      });
+  const files = walkRes.files;
 
   const findings = [];
   let scannedManifests = 0;
   let scannedMigrations = 0;
+  let totalBytesRead = 0;
+  let timedOut = Boolean(walkRes.timedOut);
 
-  if (runRollout) {
+  const readBoundedContent = (relPath) => {
+    if (deadlineMs !== null && Date.now() >= deadlineMs) {
+      timedOut = true;
+      return null;
+    }
+    if (totalBytesRead >= maxTotalBytes) return null;
+    if (isSkippedLockOrMinifiedFile(relPath)) return null;
+    const remaining = Math.min(MAX_SCAN_FILE_BYTES, maxTotalBytes - totalBytesRead);
+    if (remaining <= 0) return null;
+    const content = readContainedFileSync(targetRoot, relPath, remaining);
+    if (content === null) return null;
+    totalBytesRead += Buffer.byteLength(content, 'utf8');
+    if (isBinaryContent(content) || isMinifiedText(content, maxLineLength)) return null;
+    return content;
+  };
+
+  if (runRollout && !timedOut) {
     // 1. Project .infrasmith.json pipelines & rollback SLO check.
     let projectCfg = opts.projectCfg;
     if (projectCfg === undefined) {
@@ -1105,22 +1139,26 @@ function auditRolloutReadiness(targetDir, opts = {}) {
     const allPdbs = [];
 
     for (const relPath of files) {
+      if (deadlineMs !== null && Date.now() >= deadlineMs) {
+        timedOut = true;
+        break;
+      }
       const norm = toPosixRel(relPath);
       if (hasNonManifestPrefix(norm)) continue;
       const base = path.posix.basename(norm);
 
       if (DOCKERFILE_BASE_RE.test(base)) {
-        const content = readContainedFileSync(targetRoot, norm);
+        const content = readBoundedContent(norm);
         if (content === null) continue;
         scannedManifests += 1;
         findings.push(...auditDockerfileHealthcheck(norm, content));
       } else if (COMPOSE_BASE_RE.test(base)) {
-        const content = readContainedFileSync(targetRoot, norm);
+        const content = readBoundedContent(norm);
         if (content === null) continue;
         scannedManifests += 1;
         findings.push(...auditComposeHealthchecks(norm, content));
       } else if (YAML_EXT_RE.test(base)) {
-        const content = readContainedFileSync(targetRoot, norm);
+        const content = readBoundedContent(norm);
         if (content === null) continue;
         scannedManifests += 1;
         if (HELM_VALUES_BASE_RE.test(base)) {
@@ -1152,14 +1190,18 @@ function auditRolloutReadiness(targetDir, opts = {}) {
     }
   }
 
-  if (runMigrations) {
+  if (runMigrations && !timedOut) {
     const migrationFiles = files.filter((f) => {
       const norm = toPosixRel(f);
       return !hasNonManifestPrefix(norm) && MIGRATION_FILE_RE.test(norm);
     });
 
     for (const relPath of migrationFiles) {
-      const content = readContainedFileSync(targetRoot, relPath);
+      if (deadlineMs !== null && Date.now() >= deadlineMs) {
+        timedOut = true;
+        break;
+      }
+      const content = readBoundedContent(relPath);
       if (content === null) continue;
       scannedMigrations += 1;
       findings.push(...auditMigrationContent(relPath, content));
@@ -1169,6 +1211,7 @@ function auditRolloutReadiness(targetDir, opts = {}) {
   return {
     scannedManifests,
     scannedMigrations,
+    timedOut,
     findings,
   };
 }

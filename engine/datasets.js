@@ -18,6 +18,7 @@ const {
   assertNotSymlinkIfExists,
   assertNoSymlinksInTree,
   assertNoSymlinkSegments,
+  dirNodeKey,
   readFileSafeSync,
   readJsonObjectSafeSync,
   isPlainObject,
@@ -387,11 +388,18 @@ function verifyDatasetIntegrity(datasetDir, manifest, opts = {}) {
   };
 }
 
-function listRegoFilesRecursive(dirPath, versionDir) {
+function listRegoFilesRecursive(dirPath, versionDir, opts = {}) {
+  const maxDepth = Number.isInteger(opts && opts.maxDepth) && opts.maxDepth > 0 ? opts.maxDepth : 32;
+  const maxFiles = Number.isInteger(opts && opts.maxFiles) && opts.maxFiles > 0 ? opts.maxFiles : 2000;
   const results = [];
-  const stack = [dirPath];
+  const visited = new Set();
+  const rootStat = fs.lstatSync(dirPath);
+  const rootKey = dirNodeKey(rootStat);
+  if (rootKey) visited.add(rootKey);
+
+  const stack = [{ dir: dirPath, depth: 0 }];
   while (stack.length > 0) {
-    const cur = stack.pop();
+    const { dir: cur, depth } = stack.pop();
     const entries = fs.readdirSync(cur);
     for (const name of entries) {
       const full = path.join(cur, name);
@@ -402,10 +410,19 @@ function listRegoFilesRecursive(dirPath, versionDir) {
         });
       }
       if (st.isDirectory()) {
-        stack.push(full);
+        if (depth + 1 > maxDepth) continue;
+        const key = dirNodeKey(st);
+        if (key) {
+          if (visited.has(key)) continue;
+          visited.add(key);
+        }
+        stack.push({ dir: full, depth: depth + 1 });
       } else if (st.isFile() && name.toLowerCase().endsWith('.rego')) {
         const rel = path.relative(versionDir, full).split(path.sep).join('/');
         results.push(rel);
+        if (results.length >= maxFiles) {
+          return results.sort();
+        }
       }
     }
   }

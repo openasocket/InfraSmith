@@ -60,7 +60,7 @@ const SECRETS = [
 const GENERIC_SECRET =
   /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\b\s*[:=]\s*["'`]([^"'`\s]{12,})["'`]/i;
 const PLACEHOLDER =
-  /(example|changeme|change_me|dummy|placeholder|your[_-]|xxxx|\*\*\*\*|<[^>]+>|\$\{|process\.env|os\.environ|getenv|test|fake|redacted)/i;
+  /(example|changeme|change_me|dummy|placeholder|your[_-]|xxxx|\*\*\*\*|<[^<>]+>|\$\{|process\.env|os\.environ|getenv|test|fake|redacted)/i;
 
 const UNSAFE_CODE = [
   [
@@ -69,15 +69,67 @@ const UNSAFE_CODE = [
   ],
 ];
 
-const UNSAFE_SHELL = [
-  ['piping a download straight into a shell', /\b(?:curl|wget)\b[^|;&\n]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/],
-  [
-    'TLS verification turned off',
-    /\bcurl\b[^\n;&|]*\s(?:-k|--insecure)\b|NODE_TLS_REJECT_UNAUTHORIZED=0|GIT_SSL_NO_VERIFY=(?:1|true)|\bgit\s+config\b[^\n]*http\.sslVerify\s+false/,
-  ],
-  ['world-writable permissions', /\bchmod\s+(?:-R\s+)?(?:0?777|a\+rwx|o\+w)\b/],
-  ['skipping git hooks', /\bgit\s+(?:commit|push)\b[^\n;&|]*\s--no-verify\b/],
-];
+function matchOrderedInText(text, regexList) {
+  let cursor = 0;
+  let firstIdx = -1;
+  for (const re of regexList) {
+    const sub = text.slice(cursor);
+    const m = re.exec(sub);
+    if (!m) return -1;
+    if (firstIdx === -1) firstIdx = cursor + m.index;
+    cursor += m.index + m[0].length;
+  }
+  return firstIdx;
+}
+
+function findUnsafeShell(text) {
+  const s = String(text || '');
+  if (!s) return null;
+
+  // Check static zero-backtracking patterns first.
+  const directTls = /NODE_TLS_REJECT_UNAUTHORIZED=0|GIT_SSL_NO_VERIFY=(?:1|true)/.exec(s);
+  if (directTls) return { kind: 'TLS verification turned off', line: lineOf(s, directTls.index) };
+
+  const chmodHit = /\bchmod\s+(?:-R\s+)?(?:0?777|a\+rwx|o\+w)\b/.exec(s);
+  if (chmodHit) return { kind: 'world-writable permissions', line: lineOf(s, chmodHit.index) };
+
+  // Scan line by line and shell segment by segment in strictly O(N).
+  const lines = s.split('\n');
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+    const line = lines[lineIdx];
+    const lineNum = lineIdx + 1;
+
+    // curl/wget piped directly into a shell
+    if (line.includes('|') && /\b(?:curl|wget)\b/.test(line)) {
+      const semiParts = line.split(/[;&]+/);
+      for (const part of semiParts) {
+        const pipeParts = part.split('|');
+        for (let p = 0; p < pipeParts.length - 1; p += 1) {
+          if (/\b(?:curl|wget)\b/.test(pipeParts[p]) && /^\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/.test(pipeParts[p + 1])) {
+            return { kind: 'piping a download straight into a shell', line: lineNum };
+          }
+        }
+      }
+    }
+
+    // git config ... http.sslVerify false
+    if (line.includes('http.sslVerify') && matchOrderedInText(line, [/\bgit\s+config\b/, /http\.sslVerify\s+false/]) !== -1) {
+      return { kind: 'TLS verification turned off', line: lineNum };
+    }
+
+    const segs = line.split(/[;&|]+/);
+    for (const seg of segs) {
+      if (matchOrderedInText(seg, [/\bcurl\b/, /\s(?:-k|--insecure)\b/]) !== -1) {
+        return { kind: 'TLS verification turned off', line: lineNum };
+      }
+      if (matchOrderedInText(seg, [/\bgit\s+(?:commit|push)\b/, /\s--no-verify\b/]) !== -1) {
+        return { kind: 'skipping git hooks', line: lineNum };
+      }
+    }
+  }
+
+  return null;
+}
 
 const FILE_TOOLS = new Set([
   'write',
@@ -310,7 +362,7 @@ function extractShellMutatedPaths(command) {
   const raw = String(command || '');
   if (!raw.trim()) return targets;
 
-  const redirRe = /(?:^|[^<])(?:\d+|&)?(?:>>?|>\||<>)\s*("[^"]+"|'[^']+'|[^\s;&|]+)/g;
+  const redirRe = /(?:^|[^<\d&])(?:\d{1,3}|&)?(?:>>?|>\||<>)\s*("[^"]+"|'[^']+'|[^\s;&|]+)/g;
   let m;
   while ((m = redirRe.exec(raw)) !== null) {
     const t = m[1];
@@ -403,7 +455,7 @@ function extractShellMutatedPaths(command) {
         for (const a of args.slice(1)) if (!a.startsWith('-')) pushTarget(`git ${sub}`, a);
       }
     } else if (['node', 'python', 'python3', 'ruby'].includes(cmd)) {
-      if (/\b(?:writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rmSync|rmdirSync|renameSync|truncateSync|copyFileSync|symlinkSync|symlink|createWriteStream|os\.remove|os\.unlink|os\.symlink|shutil\.rmtree|Path\([^)]+\)\.write_|open\([^)]*['"][wax+])/i.test(seg)) {
+      if (hasInlineFsWriteCall(seg)) {
         const quoted = seg.match(/["']([^"'\n]+)["']/g) || [];
         for (const q of quoted) {
           const inner = q.slice(1, -1);
@@ -431,17 +483,161 @@ function normalizeShellPaths(cmd) {
   });
 }
 
+const INLINE_FS_WRITE_DIRECT_RE =
+  /\b(?:writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rmSync|rmdirSync|renameSync|truncateSync|copyFileSync|symlinkSync|symlink|createWriteStream|os\.remove|os\.unlink|os\.symlink|shutil\.rmtree)\b/i;
+
+function hasInlineFsWriteCall(seg) {
+  const s = String(seg || '');
+  if (INLINE_FS_WRITE_DIRECT_RE.test(s)) return true;
+
+  // Strictly O(N) bounded scan for Path(...).write_* without unbounded [^)]* backtracking.
+  let pos = 0;
+  while ((pos = s.indexOf('Path(', pos)) !== -1) {
+    const close = s.indexOf(')', pos + 5);
+    if (close !== -1 && close - pos <= 512 && s.slice(close + 1, close + 8).toLowerCase() === '.write_') {
+      return true;
+    }
+    pos += 5;
+  }
+
+  // Strictly O(N) bounded scan for open(..., 'w'|'a'|'x'|'+') without unbounded [^)]* backtracking.
+  const lower = s.toLowerCase();
+  pos = 0;
+  while ((pos = lower.indexOf('open(', pos)) !== -1) {
+    const close = lower.indexOf(')', pos + 5);
+    const sliceEnd = close !== -1 ? Math.min(close, pos + 512) : Math.min(lower.length, pos + 512);
+    const args = lower.slice(pos + 5, sliceEnd);
+    if (/['"][wax+]/.test(args)) return true;
+    pos += 5;
+  }
+
+  return false;
+}
+
+function splitShellSegmentsWithOffsets(command) {
+  const s = String(command || '');
+  const segments = [];
+  let start = 0;
+  let quote = null;
+  let esc = false;
+
+  const pushSeg = (from, to) => {
+    const raw = s.slice(from, to);
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const leadWs = raw.length - raw.trimStart().length;
+    segments.push({ text: trimmed, offset: from + leadWs });
+  };
+
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    const next = s[i + 1];
+    if (esc) { esc = false; continue; }
+    if (ch === '\\' && quote !== "'") { esc = true; continue; }
+    if (quote) { if (ch === quote) quote = null; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === ';' || ch === '\n') {
+      pushSeg(start, i);
+      start = i + 1;
+      continue;
+    }
+    if ((ch === '&' && next === '&') || (ch === '|' && next === '|')) {
+      pushSeg(start, i);
+      start = i + 2;
+      i += 1;
+      continue;
+    }
+    if (ch === '|' && next !== '>') {
+      pushSeg(start, i);
+      start = i + 1;
+      continue;
+    }
+  }
+  pushSeg(start, s.length);
+  return segments;
+}
+
+const SHELL_COREUTIL_MUTATE_RE = /\b(?:rm|rmdir|unlink|mv|cp|truncate|dd|shred|tee|touch|sponge)\b/i;
+const SHELL_INLINE_INTERP_RE = /\b(?:node|python3?)\b/i;
+const SHELL_INLINE_EVAL_FLAG_RE = /\s(?:-e|--eval|-c)\b/i;
+const SHELL_INLINE_WRITE_OP_RE = /(?:write|unlink|rm|rmdir|rename|truncate|append|copy|open\()/i;
+
 function buildShellMutateRegex(targetExpr) {
-  // Matches redirects (>, >>), destructive/mutating coreutils (rm, rmdir, unlink, mv, cp, truncate, dd, shred, tee, touch, sponge),
-  // in-place sed/perl, and inline node/python write invocations targeting the protected path.
-  return new RegExp(
-    `(?:(?:^|[\\s\\d])(?:>>?)\\s*['"]?[^\\s;&|'"()]*${targetExpr}` +
-      `|\\b(?:rm|rmdir|unlink|mv|cp|truncate|dd|shred|tee|touch|sponge)\\b[^\\n;&|]*${targetExpr}` +
-      `|\\bsed\\b[^\\n;&|]*\\s-i[^\\n;&|]*${targetExpr}` +
-      `|\\bperl\\b[^\\n;&|]*\\s-[^\\s]*i[^\\n;&|]*${targetExpr}` +
-      `|\\b(?:node|python3?)\\b[^\\n;&|]*\\s(?:-e|--eval|-c)\\b[^\\n]*(?:write|unlink|rm|rmdir|rename|truncate|append|copy|open\\()[^\\n]*${targetExpr})`,
-    'i'
-  );
+  // Strictly O(N) segment-based matcher (replaces O(N^3)/O(N^4) monolithic regex chains):
+  // matches redirects (>, >>), destructive/mutating coreutils, in-place sed/perl,
+  // and inline node/python write invocations targeting the protected path.
+  const targetRe = new RegExp(targetExpr, 'i');
+  const redirOpRe = /(?:^|[\s\d])>>?\s*/g;
+
+  const exec = (cmd) => {
+    const s = String(cmd || '');
+    if (!s || !targetRe.test(s)) return null;
+
+    for (const seg of splitShellSegmentsWithOffsets(s)) {
+      const segText = seg.text;
+      const tMatch = targetRe.exec(segText);
+      if (!tMatch) continue;
+
+      // 1. Redirect operator `>` or `>>` followed by token containing target
+      redirOpRe.lastIndex = 0;
+      let rm;
+      while ((rm = redirOpRe.exec(segText)) !== null) {
+        const after = segText.slice(rm.index + rm[0].length);
+        const tokMatch = /^['"]?[^\s;&|'"()]+/.exec(after);
+        if (tokMatch && targetRe.test(tokMatch[0])) {
+          const hit = [segText.slice(rm.index, rm.index + rm[0].length + tokMatch[0].length)];
+          hit.index = seg.offset + rm.index;
+          return hit;
+        }
+      }
+
+      // 2. Destructive / mutating coreutils before target in segment
+      const coreMatch = SHELL_COREUTIL_MUTATE_RE.exec(segText);
+      if (coreMatch && targetRe.test(segText.slice(coreMatch.index + coreMatch[0].length))) {
+        const hit = [segText.slice(coreMatch.index)];
+        hit.index = seg.offset + coreMatch.index;
+        return hit;
+      }
+
+      // 3. In-place sed (`sed ... -i ... target` or `--in-place`)
+      const sedIdx = matchOrderedInText(segText, [/\bsed\b/i, /\s(?:-i|--in-place\b)/i, targetRe]);
+      if (sedIdx !== -1) {
+        const hit = [segText.slice(sedIdx)];
+        hit.index = seg.offset + sedIdx;
+        return hit;
+      }
+
+      // 4. In-place perl (`perl ... -*i ... target`)
+      const perlIdx = matchOrderedInText(segText, [/\bperl\b/i, /\s-[a-zA-Z]*i/i, targetRe]);
+      if (perlIdx !== -1) {
+        const hit = [segText.slice(perlIdx)];
+        hit.index = seg.offset + perlIdx;
+        return hit;
+      }
+
+      // 5. Inline node / python write invocation targeting protected path
+      const interpIdx = matchOrderedInText(segText, [
+        SHELL_INLINE_INTERP_RE,
+        SHELL_INLINE_EVAL_FLAG_RE,
+        SHELL_INLINE_WRITE_OP_RE,
+        targetRe,
+      ]);
+      if (interpIdx !== -1) {
+        const hit = [segText.slice(interpIdx)];
+        hit.index = seg.offset + interpIdx;
+        return hit;
+      }
+    }
+
+    return null;
+  };
+
+  return {
+    exec,
+    test(cmd) {
+      return exec(cmd) !== null;
+    },
+  };
 }
 
 const VIBES_TAMPER_SHELL_RE = buildShellMutateRegex('(?:^|\\/|[\'"\\s=])\\.ai-audit(?:\\/|(?=[\\s;&|\'"`)]|$))');
@@ -452,35 +648,89 @@ const PROTECTED_MEMORY_SHELL_RE = buildShellMutateRegex(
   '(?:enclaves\\/[^/\\s;&|\'"`<>()]+\\/)?memory\\/agents\\/[^/\\s;&|\'"`<>()]+\\/(?:preferences\\.jsonl|learned-skills(?:\\/|(?=[\\s;&|\'"`)]|$)))'
 );
 
+function findTargetTokenInLine(line, targetFile) {
+  let pos = 0;
+  while ((pos = line.indexOf(targetFile, pos)) !== -1) {
+    const afterChar = line[pos + targetFile.length];
+    if (!afterChar || /[\s;&|'"`)]/.test(afterChar)) {
+      return pos;
+    }
+    pos += targetFile.length;
+  }
+  return -1;
+}
+
 function extractShellWritePayload(cmd, targetFile) {
-  const escaped = escapeRegex(targetFile);
-  // Single- or double-quoted echo/printf redirect or pipe to tee
-  const quoteRe = new RegExp(
-    `(?:echo|printf)\\s+(?:-[a-zA-Z]+\\s+)*(['"])([\\s\\S]*?)\\1\\s*(?:>>?|\\|\\s*tee(?:\\s+-a)?)\\s*['"]?[^\\s;&|'"]*${escaped}(?=[\\s;&|'"\`)]|$)`
-  );
-  const m = quoteRe.exec(cmd);
-  if (m) return m[2];
+  const s = String(cmd || '');
+  if (!s || !s.includes(targetFile)) return null;
 
-  // Heredoc: cat <<'EOF' > target\n...\nEOF
-  const heredocRe = new RegExp(
-    `<<-?\\s*['"]?([A-Za-z0-9_]+)['"]?[^\\n]*(?:>>?|\\|\\s*tee(?:\\s+-a)?)\\s*['"]?[^\\s;&|'"]*${escaped}[^\\n]*\\n([\\s\\S]*?)\\n\\1(?:\\s|$)`
-  );
-  const hm = heredocRe.exec(cmd);
-  if (hm) return hm[2];
+  // 1. Single- or double-quoted echo/printf redirect or pipe to tee (strictly O(N) character scan)
+  const echoRe = /\b(?:echo|printf)\s+/g;
+  let em;
+  while ((em = echoRe.exec(s)) !== null) {
+    let cursor = em.index + em[0].length;
+    // Skip short flags like -n, -e
+    while (cursor < s.length && s[cursor] === '-') {
+      const sp = s.indexOf(' ', cursor);
+      if (sp === -1) break;
+      const flag = s.slice(cursor, sp);
+      if (!/^-[a-zA-Z]+$/.test(flag)) break;
+      cursor = sp;
+      while (cursor < s.length && (s[cursor] === ' ' || s[cursor] === '\t')) cursor += 1;
+    }
+    const quote = s[cursor];
+    if (quote === "'" || quote === '"') {
+      const startContent = cursor + 1;
+      let endQuote = startContent;
+      while (endQuote < s.length) {
+        if (quote === '"' && s[endQuote] === '\\' && endQuote + 1 < s.length) {
+          endQuote += 2;
+          continue;
+        }
+        if (s[endQuote] === quote) break;
+        endQuote += 1;
+      }
+      if (endQuote < s.length && s[endQuote] === quote) {
+        const afterQuote = s.slice(endQuote + 1, Math.min(s.length, endQuote + 512));
+        const redirMatch = /^\s*(?:>>?|\|\s*tee(?:\s+-a)?)\s*([^\n;&|]+)/.exec(afterQuote);
+        if (redirMatch && findTargetTokenInLine(redirMatch[1], targetFile) !== -1) {
+          return s.slice(startContent, endQuote);
+        }
+      }
+    }
+  }
 
-  // Alternate heredoc order: cat > target <<'EOF'\n...\nEOF
-  const heredocAltRe = new RegExp(
-    `(?:>>?)\\s*['"]?[^\\s;&|'"]*${escaped}[^\\n]*<<-?\\s*['"]?([A-Za-z0-9_]+)['"]?[^\\n]*\\n([\\s\\S]*?)\\n\\1(?:\\s|$)`
-  );
-  const ham = heredocAltRe.exec(cmd);
-  if (ham) return ham[2];
+  // 2. Heredoc: `<<'EOF' > target` or `> target <<'EOF'` (strictly O(N) line scan)
+  const lines = s.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const header = lines[i];
+    if (!header.includes('<<') || findTargetTokenInLine(header, targetFile) === -1) continue;
+    const hdMatch = /<<-?\s*['"]?([A-Za-z0-9_]+)['"]?/.exec(header);
+    if (!hdMatch) continue;
+    if (!/(?:>>?|\|\s*tee(?:\s+-a)?)/.test(header)) continue;
+    const delim = hdMatch[1];
+    const bodyLines = [];
+    for (let j = i + 1; j < lines.length; j += 1) {
+      if (lines[j].trimEnd() === delim || lines[j].replace(/^\t+/, '').trimEnd() === delim) {
+        return bodyLines.join('\n');
+      }
+      bodyLines.push(lines[j]);
+    }
+  }
 
   return null;
 }
 
 function stripTargetToken(cmd, targetFile) {
-  const escaped = escapeRegex(targetFile);
-  return String(cmd || '').replace(new RegExp(`['"]?[^\\s;&|'"]*${escaped}['"]?`, 'g'), targetFile);
+  const s = String(cmd || '');
+  if (!targetFile || !s.includes(targetFile)) return s;
+  return s.replace(/[^\s;&|]+/g, (tok) => {
+    const unquoted = tok.replace(/^['"]|['"]$/g, '');
+    if (unquoted === targetFile || unquoted.endsWith(`/${targetFile}`) || unquoted.endsWith(`\\${targetFile}`)) {
+      return targetFile;
+    }
+    return tok;
+  });
 }
 
 function payload(tool, input) {
@@ -917,7 +1167,7 @@ function check(tool, input, level, opts = {}) {
     if (iamInCmd) {
       return `infrasmith blocked this ${tool} command: ${iamInCmd}.`;
     }
-    const unsafeShell = findUnsafe(text, UNSAFE_SHELL);
+    const unsafeShell = findUnsafeShell(text);
     if (unsafeShell) {
       return `infrasmith blocked this ${tool}: ${unsafeShell.kind} (${where}, line ${unsafeShell.line}).`;
     }
