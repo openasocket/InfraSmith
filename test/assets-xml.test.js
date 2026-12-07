@@ -298,9 +298,9 @@ function assertPythonElementTreeValid(xml, label) {
   );
 }
 
-test('assets-xml: all vendored SVGs (>= 17) under assets/ pass strict Node XML 1.0 validation', () => {
+test('assets-xml: all vendored SVGs (21) under assets/ pass strict Node XML 1.0 validation', () => {
   const svgFiles = collectSvgFiles(ASSETS_DIR);
-  assert.ok(svgFiles.length >= 17, `Expected >= 17 SVG files under assets/, found ${svgFiles.length}`);
+  assert.equal(svgFiles.length, 21, `Expected 21 SVG files under assets/, found ${svgFiles.length}`);
 
   for (const abs of svgFiles) {
     const rel = path.relative(ROOT, abs);
@@ -315,7 +315,7 @@ test('assets-xml: python3 xml.etree.ElementTree cross-check on every SVG under a
     return;
   }
   const svgFiles = collectSvgFiles(ASSETS_DIR);
-  assert.ok(svgFiles.length >= 17);
+  assert.equal(svgFiles.length, 21);
   for (const abs of svgFiles) {
     const rel = path.relative(ROOT, abs);
     const content = fs.readFileSync(abs, 'utf8');
@@ -353,13 +353,13 @@ test('assets-xml: pure-Node validator rejects malformed XML edge cases', () => {
   assert.doesNotThrow(() => assertStrictXmlSvg('<svg><?custom-pi ok?><text>\uD83D\uDE00</text></svg>'));
 });
 
-test('assets-xml: generated logo/badge/seal SVGs include Linux & Windows monospace font fallbacks', () => {
+test('assets-xml: generated logo/badge SVGs include Linux & Windows monospace font fallbacks', () => {
   const expectedFallbacks = ['DejaVu Sans Mono', 'Liberation Mono', 'Consolas', 'Courier New'];
   const svgFiles = collectSvgFiles(ASSETS_DIR).filter((abs) => {
     const base = path.basename(abs);
-    return base.startsWith('logo') || base.startsWith('badge') || base.startsWith('seal');
+    return base.startsWith('logo') || base.startsWith('badge');
   });
-  assert.equal(svgFiles.length, 15, `Expected 15 logo/badge/seal SVGs, found ${svgFiles.length}`);
+  assert.equal(svgFiles.length, 10, `Expected 10 logo/badge SVGs, found ${svgFiles.length}`);
 
   for (const abs of svgFiles) {
     const rel = path.relative(ROOT, abs);
@@ -371,6 +371,85 @@ test('assets-xml: generated logo/badge/seal SVGs include Linux & Windows monospa
       );
     }
   }
+});
+
+test('assets-xml: 512x512 serrated verification seals satisfy dark-identity polarity, transparency & PNG/SVG parity', () => {
+  const sealBases = [
+    'seal',
+    'seal-dark',
+    'seal-light',
+    'seal-zack',
+    'seal-zack-dark',
+    'seal-zack-light',
+    'seal-zoe',
+    'seal-zoe-dark',
+    'seal-zoe-light',
+  ];
+
+  const pngBytesByBase = new Map();
+  const svgTextByBase = new Map();
+
+  for (const base of sealBases) {
+    const pngPath = path.join(ASSETS_DIR, `${base}.png`);
+    const svgPath = path.join(ASSETS_DIR, `${base}.svg`);
+    assert.ok(fs.existsSync(pngPath), `Missing seal PNG: assets/${base}.png`);
+    assert.ok(fs.existsSync(svgPath), `Missing seal SVG: assets/${base}.svg`);
+
+    const pngBuf = fs.readFileSync(pngPath);
+    const svgText = fs.readFileSync(svgPath, 'utf8');
+    pngBytesByBase.set(base, pngBuf);
+    svgTextByBase.set(base, svgText);
+
+    // Exact 512x512 RGBA PNG with transparent outer canvas
+    const decoded = buildAssets.decodePng(pngBuf);
+    assert.equal(decoded.width, 512, `${base}.png width must be 512`);
+    assert.equal(decoded.height, 512, `${base}.png height must be 512`);
+    for (const [cx, cy] of [
+      [0, 0],
+      [511, 0],
+      [0, 511],
+      [511, 511],
+    ]) {
+      const a = decoded.data[(cy * 512 + cx) * 4 + 3];
+      assert.equal(a, 0, `${base}.png corner (${cx},${cy}) must be transparent (alpha=0), got ${a}`);
+    }
+
+    // Exact PNG/SVG parity: viewBox="0 0 512 512" width="512" height="512" + byte-identical embedded PNG
+    assert.ok(svgText.includes('viewBox="0 0 512 512"'), `${base}.svg must have viewBox="0 0 512 512"`);
+    assert.ok(svgText.includes('width="512"'), `${base}.svg must have width="512"`);
+    assert.ok(svgText.includes('height="512"'), `${base}.svg must have height="512"`);
+    const m = /href="data:image\/png;base64,([A-Za-z0-9+/=]+)"/.exec(svgText);
+    assert.ok(m, `${base}.svg must embed lossless PNG via data URI`);
+    const embeddedBuf = Buffer.from(m[1], 'base64');
+    assert.ok(
+      embeddedBuf.equals(pngBuf),
+      `${base}.svg embedded PNG must match assets/${base}.png byte-for-byte`
+    );
+  }
+
+  // Dark-identity polarity contract (InfraSmith default = DARK Zack)
+  assert.ok(pngBytesByBase.get('seal').equals(pngBytesByBase.get('seal-dark')));
+  assert.ok(pngBytesByBase.get('seal').equals(pngBytesByBase.get('seal-zack')));
+  assert.ok(pngBytesByBase.get('seal').equals(pngBytesByBase.get('seal-zack-dark')));
+  assert.equal(svgTextByBase.get('seal'), svgTextByBase.get('seal-dark'));
+  assert.equal(svgTextByBase.get('seal'), svgTextByBase.get('seal-zack'));
+  assert.equal(svgTextByBase.get('seal'), svgTextByBase.get('seal-zack-dark'));
+
+  assert.ok(pngBytesByBase.get('seal-light').equals(pngBytesByBase.get('seal-zack-light')));
+  assert.equal(svgTextByBase.get('seal-light'), svgTextByBase.get('seal-zack-light'));
+  assert.ok(pngBytesByBase.get('seal-zoe').equals(pngBytesByBase.get('seal-zoe-dark')));
+  assert.equal(svgTextByBase.get('seal-zoe'), svgTextByBase.get('seal-zoe-dark'));
+
+  // Dark vs light centerpiece surface polarity check (sample open surface ring at (130, 256))
+  const sampleLuma = (buf, x, y) => {
+    const img = buildAssets.decodePng(buf);
+    const o = (y * 512 + x) * 4;
+    return 0.2126 * img.data[o] + 0.7152 * img.data[o + 1] + 0.0722 * img.data[o + 2];
+  };
+  assert.ok(sampleLuma(pngBytesByBase.get('seal-dark'), 130, 256) < 45, 'dark seal surface must be dark');
+  assert.ok(sampleLuma(pngBytesByBase.get('seal-light'), 130, 256) > 200, 'light seal surface must be light');
+  assert.ok(sampleLuma(pngBytesByBase.get('seal-zoe-dark'), 130, 256) < 45, 'zoe dark seal surface must be dark');
+  assert.ok(sampleLuma(pngBytesByBase.get('seal-zoe-light'), 130, 256) > 200, 'zoe light seal surface must be light');
 });
 
 test('assets-xml: escapeXml escapes all 5 XML special characters', () => {
@@ -415,7 +494,11 @@ test('assets-xml: renderLogoSvg, renderSealSvg, renderIconSvg stay well-formed X
 
     const sealSvg = buildAssets.renderSealSvg(hostile, hostile);
     assertStrictXmlSvg(sealSvg, `renderSealSvg(${JSON.stringify(hostile)})`);
-    assert.ok(sealSvg.includes('id="is-seal-dark-crew-ring"'), 'seal idPrefix must be normalized');
+    assert.ok(sealSvg.includes('viewBox="0 0 512 512"'), 'seal must use canonical 512x512 viewBox');
+    assert.ok(
+      sealSvg.includes('Zero-Downtime Zack 512x512 serrated verification seal (Dark)'),
+      'seal aria-label must normalize hostile inputs to dark Zack default'
+    );
 
     const iconSvg = buildAssets.renderIconSvg(hostile);
     assertStrictXmlSvg(iconSvg, `renderIconSvg(${JSON.stringify(hostile)})`);

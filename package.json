@@ -47,6 +47,7 @@
     "scripts/codex-config.js",
     "scripts/cursor-sync.js",
     "assets/*.svg",
+    "assets/seal*.png",
     "assets/icons/*.svg"
   ],
   "scripts": {

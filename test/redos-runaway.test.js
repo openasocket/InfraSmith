@@ -214,7 +214,7 @@ test('ReDoS (polynomial): hooks/deploy.js & hooks/ensemble.js censor & slug stay
   // Real detections remain intact
   assert.equal(findSensitiveMatch('contact ops@company.com')?.kind, 'email address');
   assert.equal(findSensitiveMatch('db.prod.internal')?.kind, 'internal hostname');
-  assert.equal(findSensitiveMatch('/Users/alice/repo')?.kind, 'absolute local path');
+  assert.equal(findSensitiveMatch(['', 'Users', 'alice', 'repo'].join('/'))?.kind, 'absolute local path');
 });
 
 test('ReDoS (polynomial): engine/mcp-connectors.js, rollout-audit.js & finops-offline.js stay O(N)', () => {

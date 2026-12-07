@@ -8,14 +8,18 @@
  * Dark-Only 2 a.m. NOC / Grafana Wall visual identity (`#06090D` obsidian slate, `#22C55E`
  * healthy probe green, `#38BDF8` telemetry cyan, `#F59E0B` FinOps amber) paired with Didot
  * `C✦` / `Crew✦` display typography harmony, plus high-contrast light-surface compatibility
- * variants (`*-light.svg`) for light documentation canvases.
+ * variants (`*-light.*`) for light documentation canvases.
  *
- * Outputs (22 vendored assets):
+ * Dark-identity Seal Polarity Contract (512x512 Serrated Tax-Stamp Medallion, 2x supersampled):
+ *   - Default: assets/seal.{png,svg}       = DARK (Zero-Downtime Zack)
+ *   - Explicit: assets/seal-dark.{png,svg} = DARK, assets/seal-light.{png,svg} = LIGHT
+ *   - Twins:   assets/seal-zack{,-dark,-light}.{png,svg}, assets/seal-zoe{,-dark,-light}.{png,svg}
+ *
+ * Outputs:
  *   - Logos:  assets/logo{,-dark,-light,-zack-dark,-zoe-dark}.svg
  *   - Badges: assets/badge{,-dark,-light,-zack-dark,-zoe-dark}.svg
- *   - Seals:  assets/seal{,-dark,-light,-zack-dark,-zoe-dark}.svg
- *   - Icons:  assets/icons/icon-{zack,zoe}.svg, assets/icons/icon{,-zack,-zoe}-512.png
- *   - ICOs:   assets/favicon.ico, favicon.ico
+ *   - Seals:  assets/seal{,-dark,-light,-zack,-zack-dark,-zack-light,-zoe,-zoe-dark,-zoe-light}.{png,svg}
+ *   - Icons:  assets/icons/icon-{zack,zoe}.svg (preserves hand-vendored Dec 7 raster icons/favicons unless --force-raster)
  */
 
 const crypto = require('crypto');
@@ -51,6 +55,94 @@ const PALETTE = {
     green: '#15803D',
     cyan: '#0369A1',
     amber: '#B45309',
+  },
+};
+
+const HAND_VENDORED_RASTER_ASSETS = new Set([
+  'assets/hero-dual.png',
+  'assets/hero-dual-dark.png',
+  'assets/zack.png',
+  'assets/zack-dark.png',
+  'assets/zack-sticker.png',
+  'assets/zoe.png',
+  'assets/zoe-dark.png',
+  'assets/zoe-sticker.png',
+  'assets/icons/favicon-16x16.png',
+  'assets/icons/favicon-32x32.png',
+  'assets/icons/favicon-48x48.png',
+  'assets/icons/apple-touch-icon.png',
+  'assets/icons/icon-192.png',
+  'assets/icons/icon-512.png',
+  'assets/icons/icon-zack-512.png',
+  'assets/icons/icon-zoe-512.png',
+  'assets/icons/icon-1024.png',
+  'assets/favicon.ico',
+  'favicon.ico',
+]);
+
+// Canonical 512x512 Serrated Tax-Stamp Medallion palettes (WCAG AA/AAA verified).
+// Every bottom ribbon fill maintains >= 5.0:1 contrast with #FFFFFF text & icons.
+const SEAL_PALETTES = {
+  zack: {
+    dark: {
+      ground: '#06090D',       // Obsidian Slate 2 a.m. NOC
+      surface: '#101824',      // Deep NOC Medallion Backdrop
+      ink: '#F8FAFC',          // Crisp Frost Ink (19.07:1 on ground)
+      accent: '#22C55E',       // Healthy Probe Green (Primary)
+      accent2: '#38BDF8',      // Telemetry Cyan (Secondary)
+      ribbonFill: '#15803D',   // Deep Probe Green (5.02:1 WCAG AA w/ #FFF)
+      rimOutline: '#F8FAFC',
+      rimOutlineAlpha: 0.25,
+    },
+    light: {
+      ground: '#F8FAFC',       // Crisp Architectural Slate Light
+      surface: '#E8EFF5',      // Cool Frosted Medallion Backdrop
+      ink: '#06090D',          // Deep Obsidian Ink (19.07:1 on ground)
+      accent: '#15803D',       // Deep Probe Green (Primary)
+      accent2: '#0369A1',      // Deep Telemetry Cyan (Secondary)
+      ribbonFill: '#166534',   // Forest Probe Green (7.13:1 WCAG AAA w/ #FFF)
+      rimOutline: '#06090D',
+      rimOutlineAlpha: 0.25,
+    },
+  },
+  zoe: {
+    dark: {
+      ground: '#06090D',       // Obsidian Slate 2 a.m. NOC
+      surface: '#101824',      // Deep NOC Medallion Backdrop
+      ink: '#F8FAFC',          // Crisp Frost Ink (19.07:1 on ground)
+      accent: '#38BDF8',       // Telemetry Cyan (Primary)
+      accent2: '#F59E0B',      // FinOps Amber (Secondary)
+      ribbonFill: '#0369A1',   // Deep Telemetry Cyan (5.93:1 WCAG AA+ w/ #FFF)
+      rimOutline: '#F8FAFC',
+      rimOutlineAlpha: 0.25,
+    },
+    light: {
+      ground: '#F8FAFC',       // Crisp Architectural Slate Light
+      surface: '#E8EFF5',      // Cool Frosted Medallion Backdrop
+      ink: '#06090D',          // Deep Obsidian Ink (19.07:1 on ground)
+      accent: '#0369A1',       // Deep Telemetry Cyan (Primary)
+      accent2: '#B45309',      // Burnished FinOps Amber (Secondary)
+      ribbonFill: '#075985',   // Deep Ocean Cyan (7.56:1 WCAG AAA w/ #FFF)
+      rimOutline: '#06090D',
+      rimOutlineAlpha: 0.25,
+    },
+  },
+};
+
+const SEAL_ALTER_EGOS = {
+  zack: {
+    codename: 'ZACK',
+    display: 'Zero-Downtime Zack',
+    stickerRel: 'assets/zack-sticker.png',
+    charSize: 314,
+    yOffset: 2,
+  },
+  zoe: {
+    codename: 'ZOE',
+    display: 'Zero-Downtime Zoe',
+    stickerRel: 'assets/zoe-sticker.png',
+    charSize: 308,
+    yOffset: -2,
   },
 };
 
@@ -208,38 +300,24 @@ function renderBadgeSvg(surface, persona) {
   ].join('\n');
 }
 
-function renderSealSvg(surface, persona) {
-  const v = getVariantSpec(surface, persona);
-  const safeSurface = v.surface === 'light' ? 'light' : 'dark';
-  const safePersona = safeIdSegment(v.persona, 'crew');
-  const idPrefix = `is-seal-${safeSurface}-${safePersona}`;
-  const bottomTag =
-    v.persona === 'zack'
-      ? 'ZERO-DOWNTIME ZACK'
-      : v.persona === 'zoe'
-        ? 'ZERO-DOWNTIME ZOE'
-        : 'SHIP & RUN · CREW✦';
+function normalizeSealParams(surface, persona) {
+  const normSurface = surface === 'light' ? 'light' : 'dark';
+  const normPersona = persona === 'zoe' ? 'zoe' : 'zack';
+  return { surface: normSurface, persona: normPersona };
+}
 
+function renderSealSvg(surface, persona, rootDir = ROOT) {
+  const { surface: normSurface, persona: normPersona } = normalizeSealParams(surface, persona);
+  const meta = SEAL_ALTER_EGOS[normPersona];
+  const polarityLabel = normSurface === 'light' ? 'Light' : 'Dark';
+  const pngBuf = renderSealPng(normSurface, normPersona, rootDir);
+  const uri = `data:image/png;base64,${pngBuf.toString('base64')}`;
+  const title = `InfraSmith Verification Seal — ${meta.display} 3-Gate Verified (${polarityLabel})`;
+  const aria = `InfraSmith ${meta.display} 512x512 serrated verification seal (${polarityLabel}): IaC-Reproducible, Observable-or-Rollback, FinOps-Capped`;
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="InfraSmith Verified Seal ${escapeXml(bottomTag)}">`,
-    '  <defs>',
-    `    <linearGradient id="${idPrefix}-ring" x1="0" y1="0" x2="1" y2="1">`,
-    `      <stop offset="0%" stop-color="${v.primary}"/>`,
-    `      <stop offset="50%" stop-color="${v.secondary}"/>`,
-    `      <stop offset="100%" stop-color="${v.tertiary}"/>`,
-    '    </linearGradient>',
-    '  </defs>',
-    `  <circle cx="120" cy="120" r="114" fill="${v.bg}" stroke="url(#${idPrefix}-ring)" stroke-width="4"/>`,
-    `  <circle cx="120" cy="120" r="102" fill="${v.panel}" stroke="${v.border}" stroke-width="1.5" stroke-dasharray="5 4"/>`,
-    `  <polygon points="120,38 188,77 188,155 120,194 52,155 52,77" fill="${v.panelAlt}" stroke="${v.primary}" stroke-width="2.2"/>`,
-    `  <polyline points="62,120 88,120 99,90 115,146 131,98 144,120 178,120" fill="none" stroke="${v.primary}" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>`,
-    `  <circle cx="178" cy="120" r="4.5" fill="${v.primary}"/>`,
-    '  <g transform="translate(106, 52) scale(1.15)">',
-    `    <path d="${NORTH_STAR_PATH}" fill="${v.tertiary}"/>`,
-    '  </g>',
-    `  <text x="120" y="96" text-anchor="middle" font-family="Didot, 'Bodoni MT', Georgia, serif" font-size="16" font-weight="700" letter-spacing="1.2" fill="${v.ink}">INFRASMITH</text>`,
-    `  <text x="120" y="156" text-anchor="middle" font-family="${MONO_FONT_FAMILY}" font-size="9.5" font-weight="700" letter-spacing="0.9" fill="${v.secondary}">${escapeXml(bottomTag)}</text>`,
-    `  <text x="120" y="172" text-anchor="middle" font-family="${MONO_FONT_FAMILY}" font-size="8.5" letter-spacing="0.8" fill="${v.muted}">IAC · ROLLBACK · FINOPS</text>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="${escapeXml(aria)}">`,
+    `  <title>${escapeXml(title)}</title>`,
+    `  <image href="${uri}" x="0" y="0" width="512" height="512"/>`,
     '</svg>',
   ].join('\n');
 }
@@ -580,6 +658,889 @@ function encodePng(width, height, rgba) {
   ]);
 }
 
+function decodePng(buf) {
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (!Buffer.isBuffer(buf) || buf.length < 33) {
+    throw new Error('Invalid PNG buffer');
+  }
+  for (let i = 0; i < 8; i++) {
+    if (buf[i] !== sig[i]) throw new Error('Invalid PNG signature');
+  }
+
+  let pos = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  const idats = [];
+
+  while (pos + 8 <= buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString('ascii', pos + 4, pos + 8);
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+    } else if (type === 'IDAT') {
+      idats.push(data);
+    } else if (type === 'IEND') {
+      break;
+    }
+    pos += 12 + len;
+  }
+
+  if (bitDepth !== 8) {
+    throw new Error(`Unsupported PNG bit depth: ${bitDepth}`);
+  }
+  const channels =
+    colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : colorType === 0 ? 1 : 0;
+  if (!channels) {
+    throw new Error(`Unsupported PNG color type: ${colorType}`);
+  }
+
+  const raw = zlib.inflateSync(Buffer.concat(idats));
+  const stride = width * channels;
+  const unpacked = new Uint8Array(width * height * channels);
+
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const rowIn = y * (stride + 1) + 1;
+    const rowOut = y * stride;
+    for (let i = 0; i < stride; i++) {
+      const x = raw[rowIn + i];
+      const a = i >= channels ? unpacked[rowOut + i - channels] : 0;
+      const b = y > 0 ? unpacked[rowOut - stride + i] : 0;
+      const c = y > 0 && i >= channels ? unpacked[rowOut - stride + i - channels] : 0;
+      let val = x;
+      if (filter === 1) val = (x + a) & 0xff;
+      else if (filter === 2) val = (x + b) & 0xff;
+      else if (filter === 3) val = (x + ((a + b) >> 1)) & 0xff;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        const pr = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+        val = (x + pr) & 0xff;
+      }
+      unpacked[rowOut + i] = val;
+    }
+  }
+
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0, j = 0; i < width * height; i++) {
+    const o = i * 4;
+    if (channels === 4) {
+      rgba[o] = unpacked[j++];
+      rgba[o + 1] = unpacked[j++];
+      rgba[o + 2] = unpacked[j++];
+      rgba[o + 3] = unpacked[j++];
+    } else if (channels === 3) {
+      rgba[o] = unpacked[j++];
+      rgba[o + 1] = unpacked[j++];
+      rgba[o + 2] = unpacked[j++];
+      rgba[o + 3] = 255;
+    } else if (channels === 2) {
+      const v = unpacked[j++];
+      rgba[o] = v;
+      rgba[o + 1] = v;
+      rgba[o + 2] = v;
+      rgba[o + 3] = unpacked[j++];
+    } else {
+      const v = unpacked[j++];
+      rgba[o] = v;
+      rgba[o + 1] = v;
+      rgba[o + 2] = v;
+      rgba[o + 3] = 255;
+    }
+  }
+  return { width, height, data: rgba };
+}
+
+// ---------------------------------------------------------------------------
+// 512x512 Serrated Tax-Stamp Verification Medallion Renderer (2x Supersampled)
+// ---------------------------------------------------------------------------
+
+function clampUnit(v) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function hexToRgba(hex, alpha = 1) {
+  const [r, g, b] = hexToRgb(hex);
+  return [r, g, b, Math.round(clampUnit(alpha) * 255)];
+}
+
+// Smooth technical monospace vector glyphs normalized to [0..1] x [0..1].
+// Supports ['L', x1, y1, x2, y2] and ['A', cx, cy, rx, ry, startDeg, endDeg].
+const MONO_VECTOR_GLYPHS = {
+  A: [
+    ['L', 0.12, 0.94, 0.50, 0.06],
+    ['L', 0.50, 0.06, 0.88, 0.94],
+    ['L', 0.25, 0.66, 0.75, 0.66],
+  ],
+  B: [
+    ['L', 0.18, 0.06, 0.18, 0.94],
+    ['L', 0.18, 0.06, 0.56, 0.06],
+    ['A', 0.56, 0.27, 0.26, 0.21, -90, 90],
+    ['L', 0.56, 0.48, 0.18, 0.48],
+    ['L', 0.18, 0.48, 0.58, 0.48],
+    ['A', 0.58, 0.71, 0.28, 0.23, -90, 90],
+    ['L', 0.58, 0.94, 0.18, 0.94],
+  ],
+  C: [
+    ['A', 0.52, 0.34, 0.35, 0.28, -32, -180],
+    ['L', 0.17, 0.34, 0.17, 0.66],
+    ['A', 0.52, 0.66, 0.35, 0.28, 180, 32],
+  ],
+  D: [
+    ['L', 0.16, 0.06, 0.16, 0.94],
+    ['L', 0.16, 0.06, 0.50, 0.06],
+    ['A', 0.50, 0.34, 0.35, 0.28, -90, 0],
+    ['L', 0.85, 0.34, 0.85, 0.66],
+    ['A', 0.50, 0.66, 0.35, 0.28, 0, 90],
+    ['L', 0.50, 0.94, 0.16, 0.94],
+  ],
+  E: [
+    ['L', 0.18, 0.06, 0.18, 0.94],
+    ['L', 0.18, 0.06, 0.84, 0.06],
+    ['L', 0.18, 0.49, 0.74, 0.49],
+    ['L', 0.18, 0.94, 0.84, 0.94],
+  ],
+  F: [
+    ['L', 0.18, 0.94, 0.18, 0.06],
+    ['L', 0.18, 0.06, 0.84, 0.06],
+    ['L', 0.18, 0.50, 0.74, 0.50],
+  ],
+  G: [
+    ['A', 0.52, 0.34, 0.35, 0.28, -32, -180],
+    ['L', 0.17, 0.34, 0.17, 0.66],
+    ['A', 0.52, 0.66, 0.35, 0.28, 180, 0],
+    ['L', 0.87, 0.66, 0.87, 0.52],
+    ['L', 0.54, 0.52, 0.87, 0.52],
+  ],
+  H: [
+    ['L', 0.16, 0.06, 0.16, 0.94],
+    ['L', 0.84, 0.06, 0.84, 0.94],
+    ['L', 0.16, 0.50, 0.84, 0.50],
+  ],
+  I: [
+    ['L', 0.22, 0.06, 0.78, 0.06],
+    ['L', 0.50, 0.06, 0.50, 0.94],
+    ['L', 0.22, 0.94, 0.78, 0.94],
+  ],
+  J: [
+    ['L', 0.78, 0.06, 0.78, 0.68],
+    ['A', 0.48, 0.68, 0.30, 0.26, 0, 165],
+  ],
+  K: [
+    ['L', 0.18, 0.06, 0.18, 0.94],
+    ['L', 0.84, 0.06, 0.20, 0.54],
+    ['L', 0.38, 0.41, 0.86, 0.94],
+  ],
+  L: [
+    ['L', 0.20, 0.06, 0.20, 0.94],
+    ['L', 0.20, 0.94, 0.84, 0.94],
+  ],
+  M: [
+    ['L', 0.10, 0.94, 0.10, 0.06],
+    ['L', 0.10, 0.06, 0.50, 0.60],
+    ['L', 0.50, 0.60, 0.90, 0.06],
+    ['L', 0.90, 0.06, 0.90, 0.94],
+  ],
+  N: [
+    ['L', 0.16, 0.94, 0.16, 0.06],
+    ['L', 0.16, 0.06, 0.84, 0.94],
+    ['L', 0.84, 0.94, 0.84, 0.06],
+  ],
+  O: [
+    ['A', 0.50, 0.34, 0.35, 0.28, 180, 360],
+    ['L', 0.85, 0.34, 0.85, 0.66],
+    ['A', 0.50, 0.66, 0.35, 0.28, 0, 180],
+    ['L', 0.15, 0.66, 0.15, 0.34],
+  ],
+  P: [
+    ['L', 0.18, 0.94, 0.18, 0.06],
+    ['L', 0.18, 0.06, 0.56, 0.06],
+    ['A', 0.56, 0.29, 0.28, 0.23, -90, 90],
+    ['L', 0.56, 0.52, 0.18, 0.52],
+  ],
+  Q: [
+    ['A', 0.50, 0.34, 0.35, 0.28, 180, 360],
+    ['L', 0.85, 0.34, 0.85, 0.64],
+    ['A', 0.50, 0.64, 0.35, 0.28, 0, 180],
+    ['L', 0.15, 0.64, 0.15, 0.34],
+    ['L', 0.58, 0.72, 0.88, 0.98],
+  ],
+  R: [
+    ['L', 0.18, 0.94, 0.18, 0.06],
+    ['L', 0.18, 0.06, 0.56, 0.06],
+    ['A', 0.56, 0.29, 0.28, 0.23, -90, 90],
+    ['L', 0.56, 0.52, 0.18, 0.52],
+    ['L', 0.54, 0.52, 0.84, 0.94],
+  ],
+  S: [
+    ['A', 0.50, 0.27, 0.33, 0.21, -20, -248],
+    ['L', 0.38, 0.465, 0.62, 0.535],
+    ['A', 0.50, 0.73, 0.34, 0.21, -68, 162],
+  ],
+  T: [
+    ['L', 0.10, 0.06, 0.90, 0.06],
+    ['L', 0.50, 0.06, 0.50, 0.94],
+  ],
+  U: [
+    ['L', 0.16, 0.06, 0.16, 0.66],
+    ['A', 0.50, 0.66, 0.34, 0.28, 180, 0],
+    ['L', 0.84, 0.66, 0.84, 0.06],
+  ],
+  V: [
+    ['L', 0.12, 0.06, 0.50, 0.94],
+    ['L', 0.50, 0.94, 0.88, 0.06],
+  ],
+  W: [
+    ['L', 0.08, 0.06, 0.28, 0.94],
+    ['L', 0.28, 0.94, 0.50, 0.36],
+    ['L', 0.50, 0.36, 0.72, 0.94],
+    ['L', 0.72, 0.94, 0.92, 0.06],
+  ],
+  X: [
+    ['L', 0.14, 0.06, 0.86, 0.94],
+    ['L', 0.86, 0.06, 0.14, 0.94],
+  ],
+  Y: [
+    ['L', 0.12, 0.06, 0.50, 0.52],
+    ['L', 0.88, 0.06, 0.50, 0.52],
+    ['L', 0.50, 0.52, 0.50, 0.94],
+  ],
+  Z: [
+    ['L', 0.14, 0.06, 0.86, 0.06],
+    ['L', 0.86, 0.06, 0.14, 0.94],
+    ['L', 0.14, 0.94, 0.86, 0.94],
+  ],
+  0: [
+    ['A', 0.50, 0.34, 0.34, 0.28, 180, 360],
+    ['L', 0.84, 0.34, 0.84, 0.66],
+    ['A', 0.50, 0.66, 0.34, 0.28, 0, 180],
+    ['L', 0.16, 0.66, 0.16, 0.34],
+    ['L', 0.24, 0.76, 0.76, 0.24],
+  ],
+  1: [
+    ['L', 0.24, 0.24, 0.50, 0.06],
+    ['L', 0.50, 0.06, 0.50, 0.94],
+    ['L', 0.20, 0.94, 0.82, 0.94],
+  ],
+  2: [
+    ['A', 0.50, 0.28, 0.34, 0.22, -165, 25],
+    ['L', 0.81, 0.37, 0.15, 0.94],
+    ['L', 0.15, 0.94, 0.86, 0.94],
+  ],
+  3: [
+    ['A', 0.49, 0.27, 0.33, 0.21, -152, 90],
+    ['L', 0.40, 0.48, 0.49, 0.48],
+    ['A', 0.49, 0.71, 0.35, 0.23, -90, 152],
+  ],
+  4: [
+    ['L', 0.72, 0.94, 0.72, 0.06],
+    ['L', 0.72, 0.06, 0.14, 0.66],
+    ['L', 0.14, 0.66, 0.88, 0.66],
+  ],
+  5: [
+    ['L', 0.82, 0.06, 0.20, 0.06],
+    ['L', 0.20, 0.06, 0.20, 0.46],
+    ['L', 0.20, 0.46, 0.52, 0.46],
+    ['A', 0.52, 0.70, 0.34, 0.24, -90, 155],
+  ],
+  6: [
+    ['A', 0.52, 0.32, 0.34, 0.26, -32, -180],
+    ['L', 0.18, 0.32, 0.18, 0.68],
+    ['A', 0.51, 0.69, 0.33, 0.25, -180, 180],
+  ],
+  7: [
+    ['L', 0.14, 0.06, 0.86, 0.06],
+    ['L', 0.86, 0.06, 0.38, 0.94],
+  ],
+  8: [
+    ['A', 0.50, 0.27, 0.31, 0.21, 0, 360],
+    ['A', 0.50, 0.71, 0.34, 0.23, 0, 360],
+  ],
+  9: [
+    ['A', 0.49, 0.31, 0.33, 0.25, 0, 360],
+    ['L', 0.82, 0.31, 0.82, 0.68],
+    ['A', 0.48, 0.68, 0.34, 0.26, 0, 148],
+  ],
+  '-': [['L', 0.18, 0.50, 0.82, 0.50]],
+  '/': [['L', 0.20, 0.94, 0.80, 0.06]],
+};
+
+class SdfCanvas {
+  constructor(width, height) {
+    this.width = width;
+    this.height = height;
+    this.data = new Uint8Array(width * height * 4);
+  }
+
+  blend(x, y, rgba, cov = 1) {
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) return;
+    const sa = (rgba[3] / 255) * cov;
+    if (sa <= 0.001) return;
+    const idx = (y * this.width + x) * 4;
+    if (sa >= 0.999) {
+      this.data[idx] = rgba[0];
+      this.data[idx + 1] = rgba[1];
+      this.data[idx + 2] = rgba[2];
+      this.data[idx + 3] = 255;
+      return;
+    }
+    const da = this.data[idx + 3] / 255;
+    const outA = sa + da * (1 - sa);
+    if (outA <= 0) return;
+    this.data[idx] = clampByte((rgba[0] * sa + this.data[idx] * da * (1 - sa)) / outA);
+    this.data[idx + 1] = clampByte((rgba[1] * sa + this.data[idx + 1] * da * (1 - sa)) / outA);
+    this.data[idx + 2] = clampByte((rgba[2] * sa + this.data[idx + 2] * da * (1 - sa)) / outA);
+    this.data[idx + 3] = clampByte(outA * 255);
+  }
+
+  // Exact O(1)-per-pixel polar-folded serrated rosette / star SDF (tooth tip at 12 o'clock)
+  fillStarRosette(cx, cy, rOuter, rInner, notches, hex, alpha = 1) {
+    const col = hexToRgba(hex, alpha);
+    const period = (Math.PI * 2) / notches;
+    const half = period / 2;
+    const ax = rOuter;
+    const ay = 0;
+    const bx = rInner * Math.cos(half);
+    const by = rInner * Math.sin(half);
+    const abx = bx - ax;
+    const aby = by - ay;
+    const abLen2 = abx * abx + aby * aby || 1;
+
+    const x0 = Math.max(0, Math.floor(cx - rOuter - 2));
+    const x1 = Math.min(this.width - 1, Math.ceil(cx + rOuter + 2));
+    const y0 = Math.max(0, Math.floor(cy - rOuter - 2));
+    const y1 = Math.min(this.height - 1, Math.ceil(cy + rOuter + 2));
+
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const r = Math.hypot(dx, dy);
+        if (r > rOuter + 1.5) continue;
+        if (r < rInner - 1.5) {
+          this.blend(px, py, col, 1);
+          continue;
+        }
+        // Rotate by +PI/2 so angle=0 is 12 o'clock (-Y)
+        const ang = Math.atan2(dy, dx) + Math.PI / 2;
+        const u = ((((ang + half) % period) + period) % period) - half;
+        const a = Math.abs(u);
+        const lx = r * Math.cos(a);
+        const ly = r * Math.sin(a);
+        const apx = lx - ax;
+        const apy = ly - ay;
+        const cross = abx * apy - aby * apx;
+        const t = clampUnit((apx * abx + apy * aby) / abLen2);
+        const ex = apx - abx * t;
+        const ey = apy - aby * t;
+        const dist = Math.hypot(ex, ey);
+        const signed = cross >= 0 ? -dist : dist;
+        if (signed < 0.75) {
+          this.blend(px, py, col, clampUnit(0.5 - signed));
+        }
+      }
+    }
+  }
+
+  fillCircle(cx, cy, r, hex, alpha = 1) {
+    const col = hexToRgba(hex, alpha);
+    const x0 = Math.max(0, Math.floor(cx - r - 2));
+    const x1 = Math.min(this.width - 1, Math.ceil(cx + r + 2));
+    const y0 = Math.max(0, Math.floor(cy - r - 2));
+    const y1 = Math.min(this.height - 1, Math.ceil(cy + r + 2));
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const d = Math.hypot(dx, dy) - r;
+        if (d < 0.75) {
+          this.blend(px, py, col, clampUnit(0.5 - d));
+        }
+      }
+    }
+  }
+
+  strokeCircle(cx, cy, r, strokeWidth, hex, alpha = 1) {
+    const col = hexToRgba(hex, alpha);
+    const half = strokeWidth / 2;
+    const x0 = Math.max(0, Math.floor(cx - r - half - 2));
+    const x1 = Math.min(this.width - 1, Math.ceil(cx + r + half + 2));
+    const y0 = Math.max(0, Math.floor(cy - r - half - 2));
+    const y1 = Math.min(this.height - 1, Math.ceil(cy + r + half + 2));
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - cy;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - cx;
+        const d = Math.abs(Math.hypot(dx, dy) - r) - half;
+        if (d < 0.75) {
+          this.blend(px, py, col, clampUnit(0.5 - d));
+        }
+      }
+    }
+  }
+
+  fillRoundedRect(x, y, w, h, r, hex, alpha = 1) {
+    const col = hexToRgba(hex, alpha);
+    const rad = Math.min(r, w / 2, h / 2);
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    const bx = w / 2 - rad;
+    const by = h / 2 - rad;
+    const x0 = Math.max(0, Math.floor(x - 2));
+    const x1 = Math.min(this.width - 1, Math.ceil(x + w + 2));
+    const y0 = Math.max(0, Math.floor(y - 2));
+    const y1 = Math.min(this.height - 1, Math.ceil(y + h + 2));
+    for (let py = y0; py <= y1; py++) {
+      const qy = Math.abs(py + 0.5 - cy) - by;
+      for (let px = x0; px <= x1; px++) {
+        const qx = Math.abs(px + 0.5 - cx) - bx;
+        const d = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - rad;
+        if (d < 0.75) {
+          this.blend(px, py, col, clampUnit(0.5 - d));
+        }
+      }
+    }
+  }
+
+  strokeRoundedRect(x, y, w, h, r, strokeWidth, hex, alpha = 1) {
+    const col = hexToRgba(hex, alpha);
+    const rad = Math.min(r, w / 2, h / 2);
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    const bx = w / 2 - rad;
+    const by = h / 2 - rad;
+    const half = strokeWidth / 2;
+    const pad = Math.ceil(half + 2);
+    const x0 = Math.max(0, Math.floor(x - pad));
+    const x1 = Math.min(this.width - 1, Math.ceil(x + w + pad));
+    const y0 = Math.max(0, Math.floor(y - pad));
+    const y1 = Math.min(this.height - 1, Math.ceil(y + h + pad));
+    for (let py = y0; py <= y1; py++) {
+      const qy = Math.abs(py + 0.5 - cy) - by;
+      for (let px = x0; px <= x1; px++) {
+        const qx = Math.abs(px + 0.5 - cx) - bx;
+        const d = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - rad;
+        const edge = Math.abs(d) - half;
+        if (edge < 0.75) {
+          this.blend(px, py, col, clampUnit(0.5 - edge));
+        }
+      }
+    }
+  }
+
+  // Round-capped anti-aliased polyline stroke (supports seamless multi-segment joins)
+  strokePolyline(points, thickness, hex, alpha = 1) {
+    if (points.length < 2) return;
+    const col = hexToRgba(hex, alpha);
+    const half = thickness / 2;
+    const pad = Math.ceil(half + 2);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const [px, py] of points) {
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+    }
+    const x0 = Math.max(0, Math.floor(minX - pad));
+    const x1 = Math.min(this.width - 1, Math.ceil(maxX + pad));
+    const y0 = Math.max(0, Math.floor(minY - pad));
+    const y1 = Math.min(this.height - 1, Math.ceil(maxY + pad));
+
+    for (let py = y0; py <= y1; py++) {
+      const y = py + 0.5;
+      for (let px = x0; px <= x1; px++) {
+        const x = px + 0.5;
+        let minD = Infinity;
+        for (let i = 0; i < points.length - 1; i++) {
+          const d = distToSegment(x, y, points[i][0], points[i][1], points[i + 1][0], points[i + 1][1]);
+          if (d < minD) minD = d;
+        }
+        const edge = minD - half;
+        if (edge < 0.75) {
+          this.blend(px, py, col, clampUnit(0.5 - edge));
+        }
+      }
+    }
+  }
+
+  // Premultiplied-alpha area-box portrait blitter with circular clip (alpha-composites over surface)
+  blitImageClipped(srcImg, dstX, dstY, dstW, dstH, clipCx, clipCy, clipR) {
+    const xStart = Math.max(0, Math.floor(Math.max(dstX, clipCx - clipR - 2)));
+    const xEnd = Math.min(this.width - 1, Math.ceil(Math.min(dstX + dstW, clipCx + clipR + 2)) - 1);
+    const yStart = Math.max(0, Math.floor(Math.max(dstY, clipCy - clipR - 2)));
+    const yEnd = Math.min(this.height - 1, Math.ceil(Math.min(dstY + dstH, clipCy + clipR + 2)) - 1);
+    const scaleX = srcImg.width / Math.max(1e-6, dstW);
+    const scaleY = srcImg.height / Math.max(1e-6, dstH);
+
+    for (let py = yStart; py <= yEnd; py++) {
+      const syA = (py - dstY) * scaleY;
+      const syB = (py + 1 - dstY) * scaleY;
+      const iy0 = Math.max(0, Math.floor(syA));
+      const iy1 = Math.min(srcImg.height - 1, Math.ceil(syB) - 1);
+      const dy = py + 0.5 - clipCy;
+
+      for (let px = xStart; px <= xEnd; px++) {
+        const dx = px + 0.5 - clipCx;
+        const clipD = Math.hypot(dx, dy) - clipR;
+        if (clipD >= 0.75) continue;
+        const clipCov = clampUnit(0.5 - clipD);
+
+        const sxA = (px - dstX) * scaleX;
+        const sxB = (px + 1 - dstX) * scaleX;
+        const ix0 = Math.max(0, Math.floor(sxA));
+        const ix1 = Math.min(srcImg.width - 1, Math.ceil(sxB) - 1);
+
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let sumA = 0;
+        let totalW = 0;
+
+        for (let iy = iy0; iy <= iy1; iy++) {
+          const wy = Math.min(iy + 1, syB) - Math.max(iy, syA);
+          if (wy <= 0) continue;
+          const rowBase = iy * srcImg.width;
+          for (let ix = ix0; ix <= ix1; ix++) {
+            const wx = Math.min(ix + 1, sxB) - Math.max(ix, sxA);
+            if (wx <= 0) continue;
+            const w = wx * wy;
+            const si = (rowBase + ix) * 4;
+            const a = srcImg.data[si + 3] / 255;
+            sumR += srcImg.data[si] * a * w;
+            sumG += srcImg.data[si + 1] * a * w;
+            sumB += srcImg.data[si + 2] * a * w;
+            sumA += a * w;
+            totalW += w;
+          }
+        }
+
+        if (totalW <= 0 || sumA <= 1e-4) continue;
+        const avgA = sumA / totalW;
+        const r = clampByte(sumR / sumA);
+        const g = clampByte(sumG / sumA);
+        const b = clampByte(sumB / sumA);
+        this.blend(px, py, [r, g, b, clampByte(avgA * 255)], clipCov);
+      }
+    }
+  }
+
+  measureMonoText(text, fontSize, trackingRatio = 0.14) {
+    const str = String(text).toUpperCase();
+    const charW = fontSize * 0.60;
+    const tracking = fontSize * trackingRatio;
+    if (str.length === 0) return 0;
+    return str.length * charW + (str.length - 1) * tracking;
+  }
+
+  // Draws bold smooth-arc monospace text with exact bounding-box horizontal & vertical centering
+  drawMonoText(text, x, midY, fontSize, strokeWidth, hex, opts = {}) {
+    const str = String(text).toUpperCase();
+    const charW = fontSize * 0.60;
+    const tracking = fontSize * (opts.trackingRatio !== undefined ? opts.trackingRatio : 0.14);
+    const totalW = this.measureMonoText(str, fontSize, opts.trackingRatio !== undefined ? opts.trackingRatio : 0.14);
+    const topY = midY - fontSize / 2;
+    let cursorX = x;
+    if (opts.align === 'center') cursorX = x - totalW / 2;
+    else if (opts.align === 'right') cursorX = x - totalW;
+
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (ch === '·') {
+        this.fillCircle(cursorX + charW * 0.5, midY, strokeWidth * 0.72, hex, 1);
+      } else if (ch !== ' ') {
+        const cmds = MONO_VECTOR_GLYPHS[ch];
+        if (cmds) {
+          for (const cmd of cmds) {
+            if (cmd[0] === 'L') {
+              this.strokePolyline(
+                [
+                  [cursorX + cmd[1] * charW, topY + cmd[2] * fontSize],
+                  [cursorX + cmd[3] * charW, topY + cmd[4] * fontSize],
+                ],
+                strokeWidth,
+                hex,
+                1
+              );
+            } else if (cmd[0] === 'A') {
+              const [, acx, acy, rx, ry, startDeg, endDeg] = cmd;
+              const steps = Math.max(12, Math.ceil(Math.abs(endDeg - startDeg) / 10));
+              const pts = [];
+              for (let k = 0; k <= steps; k++) {
+                const deg = startDeg + ((endDeg - startDeg) * k) / steps;
+                const rad = (deg * Math.PI) / 180;
+                pts.push([
+                  cursorX + (acx + Math.cos(rad) * rx) * charW,
+                  topY + (acy + Math.sin(rad) * ry) * fontSize,
+                ]);
+              }
+              this.strokePolyline(pts, strokeWidth, hex, 1);
+            }
+          }
+        }
+      }
+      cursorX += charW + tracking;
+    }
+    return totalW;
+  }
+}
+
+function lanczos3(x) {
+  const ax = Math.abs(x);
+  if (ax < 1e-8) return 1;
+  if (ax >= 3) return 0;
+  const px = Math.PI * ax;
+  return (Math.sin(px) / px) * (Math.sin(px / 3) / (px / 3));
+}
+
+// Separable 2-pass premultiplied-alpha Lanczos-3 downsampler (1024x1024 -> 512x512)
+function downsampleLanczos(srcRgba, srcW, srcH, dstW, dstH) {
+  const radius = 3;
+  const scaleX = srcW / dstW;
+  const scaleY = srcH / dstH;
+  const supportX = radius * Math.max(1, scaleX);
+  const supportY = radius * Math.max(1, scaleY);
+
+  // Horizontal pass -> Float32 premultiplied RGBA (dstW x srcH)
+  const tmp = new Float32Array(dstW * srcH * 4);
+  const xStartArr = new Int32Array(dstW);
+  const xEndArr = new Int32Array(dstW);
+  const xWeights = new Array(dstW);
+  for (let dx = 0; dx < dstW; dx++) {
+    const center = (dx + 0.5) * scaleX - 0.5;
+    const left = Math.max(0, Math.ceil(center - supportX));
+    const right = Math.min(srcW - 1, Math.floor(center + supportX));
+    xStartArr[dx] = left;
+    xEndArr[dx] = right;
+    const weights = new Float32Array(right - left + 1);
+    let wSum = 0;
+    for (let sx = left; sx <= right; sx++) {
+      const w = lanczos3((sx - center) / Math.max(1, scaleX));
+      weights[sx - left] = w;
+      wSum += w;
+    }
+    if (wSum > 0) {
+      for (let i = 0; i < weights.length; i++) weights[i] /= wSum;
+    }
+    xWeights[dx] = weights;
+  }
+
+  for (let y = 0; y < srcH; y++) {
+    const srcRow = y * srcW;
+    const dstRow = y * dstW;
+    for (let dx = 0; dx < dstW; dx++) {
+      const left = xStartArr[dx];
+      const right = xEndArr[dx];
+      const weights = xWeights[dx];
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let sx = left; sx <= right; sx++) {
+        const w = weights[sx - left];
+        const si = (srcRow + sx) * 4;
+        const sa = srcRgba[si + 3] / 255;
+        r += srcRgba[si] * sa * w;
+        g += srcRgba[si + 1] * sa * w;
+        b += srcRgba[si + 2] * sa * w;
+        a += sa * w;
+      }
+      const di = (dstRow + dx) * 4;
+      tmp[di] = r;
+      tmp[di + 1] = g;
+      tmp[di + 2] = b;
+      tmp[di + 3] = a;
+    }
+  }
+
+  // Vertical pass -> Uint8 RGBA (dstW x dstH)
+  const out = new Uint8Array(dstW * dstH * 4);
+  for (let dy = 0; dy < dstH; dy++) {
+    const center = (dy + 0.5) * scaleY - 0.5;
+    const top = Math.max(0, Math.ceil(center - supportY));
+    const bot = Math.min(srcH - 1, Math.floor(center + supportY));
+    const weights = new Float32Array(bot - top + 1);
+    let wSum = 0;
+    for (let sy = top; sy <= bot; sy++) {
+      const w = lanczos3((sy - center) / Math.max(1, scaleY));
+      weights[sy - top] = w;
+      wSum += w;
+    }
+    if (wSum > 0) {
+      for (let i = 0; i < weights.length; i++) weights[i] /= wSum;
+    }
+
+    const outRow = dy * dstW;
+    for (let dx = 0; dx < dstW; dx++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let sy = top; sy <= bot; sy++) {
+        const w = weights[sy - top];
+        const ti = (sy * dstW + dx) * 4;
+        r += tmp[ti] * w;
+        g += tmp[ti + 1] * w;
+        b += tmp[ti + 2] * w;
+        a += tmp[ti + 3] * w;
+      }
+      const oi = (outRow + dx) * 4;
+      const clampedA = clampUnit(a);
+      if (clampedA <= 1e-4) {
+        out[oi] = 0;
+        out[oi + 1] = 0;
+        out[oi + 2] = 0;
+        out[oi + 3] = 0;
+      } else {
+        out[oi] = clampByte(r / clampedA);
+        out[oi + 1] = clampByte(g / clampedA);
+        out[oi + 2] = clampByte(b / clampedA);
+        out[oi + 3] = clampByte(clampedA * 255);
+      }
+    }
+  }
+  return out;
+}
+
+const STICKER_CACHE = new Map();
+const SEAL_PNG_CACHE = new Map();
+
+function loadStickerPortrait(persona, rootDir = ROOT) {
+  const meta = SEAL_ALTER_EGOS[persona] || SEAL_ALTER_EGOS.zack;
+  const candidate = path.join(rootDir, meta.stickerRel);
+  const resolved = fs.existsSync(candidate) ? candidate : path.join(ROOT, meta.stickerRel);
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`Missing canonical sticker portrait: ${resolved}`);
+  }
+  if (!STICKER_CACHE.has(resolved)) {
+    STICKER_CACHE.set(resolved, decodePng(fs.readFileSync(resolved)));
+  }
+  return STICKER_CACHE.get(resolved);
+}
+
+function renderSealPng(surface, persona, rootDir = ROOT) {
+  const { surface: normSurface, persona: normPersona } = normalizeSealParams(surface, persona);
+  const meta = SEAL_ALTER_EGOS[normPersona];
+  const stickerCandidate = path.join(rootDir, meta.stickerRel);
+  const stickerPath = fs.existsSync(stickerCandidate)
+    ? stickerCandidate
+    : path.join(ROOT, meta.stickerRel);
+  const cacheKey = `${normSurface}:${normPersona}:${stickerPath}`;
+  if (SEAL_PNG_CACHE.has(cacheKey)) {
+    return SEAL_PNG_CACHE.get(cacheKey);
+  }
+
+  const pal = SEAL_PALETTES[normPersona][normSurface];
+  const sticker = loadStickerPortrait(normPersona, rootDir);
+
+  // 2x supersampled 1024x1024 -> Lanczos-3 downsample to 512x512, transparent outer canvas
+  const S = 2;
+  const W = 512 * S;
+  const H = 512 * S;
+  const cx = 256 * S;
+  const cy = 256 * S;
+  const canvas = new SdfCanvas(W, H);
+
+  // 1. Outer 36-tooth serrated tax-stamp rosette (rOuter=238, valley=222, toothDepth=16)
+  canvas.fillStarRosette(cx, cy, 238 * S, 222 * S, 36, pal.accent, 1);
+
+  // 2. Verification ring band (r=210 ground, r=203 stroke=5 secondary, r=182 stroke=2.5 primary)
+  canvas.fillCircle(cx, cy, 210 * S, pal.ground, 1);
+  canvas.strokeCircle(cx, cy, 203 * S, 5 * S, pal.accent2, 1);
+  canvas.strokeCircle(cx, cy, 182 * S, 2.5 * S, pal.accent, 1);
+
+  // 3. 6 perimeter 4-point stars along open left/right arcs at r=192.5 (i in {0, 1, 5, 6, 7, 11})
+  //    2, 3, 4, 8, 9, 10 o'clock — omitted behind top/bottom pills so zero clipping
+  for (const i of [0, 1, 5, 6, 7, 11]) {
+    const ang = (i * Math.PI * 2) / 12;
+    const sx = cx + Math.cos(ang) * (192.5 * S);
+    const sy = cy + Math.sin(ang) * (192.5 * S);
+    const starCol = i === 0 || i === 6 ? pal.accent2 : pal.accent;
+    canvas.fillStarRosette(sx, sy, 8.0 * S, 2.8 * S, 4, starCol, 1);
+  }
+
+  // 4. Centerpiece portrait medallion (r=156 surface fill + r=150 clipped alpha-composited sticker)
+  canvas.fillCircle(cx, cy, 156 * S, pal.surface, 1);
+  const charSize = meta.charSize * S;
+  const px = cx - charSize / 2;
+  const py = cy - charSize / 2 + meta.yOffset * S;
+  canvas.blitImageClipped(sticker, px, py, charSize, charSize, cx, cy, 150 * S);
+
+  // Crisp 4.5px primary-accent outer rim + subtle 1.5px inner hairline
+  canvas.strokeCircle(cx, cy, 156 * S, 4.5 * S, pal.accent, 1);
+  canvas.strokeCircle(cx, cy, 149 * S, 1.5 * S, pal.rimOutline, pal.rimOutlineAlpha);
+
+  // 5. Top identity pill: x=103..409 (w=306, h=40, rx=20), y=54..94
+  const topW = 306 * S;
+  const topH = 40 * S;
+  const topX = cx - topW / 2;
+  const topY = 54 * S;
+  canvas.fillRoundedRect(topX, topY, topW, topH, 20 * S, pal.ground, 1);
+  canvas.strokeRoundedRect(topX, topY, topW, topH, 20 * S, 3 * S, pal.accent, 1);
+  const topLabel = `INFRASMITH · ${meta.codename}`;
+  const topFont = 15 * S;
+  canvas.drawMonoText(topLabel, cx, topY + topH / 2, topFont, 2.15 * S, pal.ink, {
+    align: 'center',
+    trackingRatio: 0.16,
+  });
+
+  // 6. Bottom verification ribbon pill: x=100..412 (w=312, h=44, rx=22), y=406..450
+  const botW = 312 * S;
+  const botH = 44 * S;
+  const botX = cx - botW / 2;
+  const botY = 406 * S;
+  canvas.fillRoundedRect(botX, botY, botW, botH, 22 * S, pal.ribbonFill, 1);
+  canvas.strokeRoundedRect(botX, botY, botW, botH, 22 * S, 3.5 * S, pal.ground, 1);
+
+  const botLabel = '3-GATE VERIFIED';
+  const botFont = 15.5 * S;
+  const labelW = canvas.measureMonoText(botLabel, botFont, 0.15);
+  const checkW = 14 * S;
+  const starW = 14 * S;
+  const gap = 11 * S;
+  const totalW = checkW + gap + labelW + gap + starW;
+  const startX = cx - totalW / 2;
+  const midY = botY + botH / 2;
+
+  // Geometric vector checkmark (left) in #FFFFFF
+  canvas.strokePolyline(
+    [
+      [startX + 0.5 * S, midY + 1.0 * S],
+      [startX + 4.8 * S, midY + 5.5 * S],
+      [startX + 13.2 * S, midY - 5.5 * S],
+    ],
+    2.8 * S,
+    '#FFFFFF',
+    1
+  );
+
+  // Centered bold uppercase monospace verification label in #FFFFFF
+  const textStartX = startX + checkW + gap;
+  canvas.drawMonoText(botLabel, textStartX, midY, botFont, 2.25 * S, '#FFFFFF', {
+    align: 'left',
+    trackingRatio: 0.15,
+  });
+
+  // Geometric vector 4-point star (right) in #FFFFFF
+  const starCx = textStartX + labelW + gap + starW / 2;
+  canvas.fillStarRosette(starCx, midY, 7.2 * S, 2.5 * S, 4, '#FFFFFF', 1);
+
+  const downsampled = downsampleLanczos(canvas.data, W, H, 512, 512);
+  const pngBuf = encodePng(512, 512, downsampled);
+  SEAL_PNG_CACHE.set(cacheKey, pngBuf);
+  return pngBuf;
+}
+
 function encodeIcoDib(size, rgba) {
   const headerSize = 40;
   const xorSize = size * size * 4;
@@ -715,7 +1676,8 @@ function writeFileAtomic(fullPath, data) {
   }
 }
 
-function buildAllAssets(rootDir = ROOT) {
+function buildAllAssets(rootDir = ROOT, options = {}) {
+  const forceRaster = Boolean(options && options.forceRaster);
   const assetsDir = path.join(rootDir, 'assets');
   const iconsDir = path.join(assetsDir, 'icons');
   fs.mkdirSync(iconsDir, { recursive: true });
@@ -728,6 +1690,9 @@ function buildAllAssets(rootDir = ROOT) {
   };
   const writeBin = (relPath, buf) => {
     const fullPath = path.join(rootDir, relPath);
+    if (!forceRaster && HAND_VENDORED_RASTER_ASSETS.has(relPath) && fs.existsSync(fullPath)) {
+      return;
+    }
     writeFileAtomic(fullPath, buf);
     written.push(relPath);
   };
@@ -748,24 +1713,53 @@ function buildAllAssets(rootDir = ROOT) {
   writeSvg('assets/badge-zack-dark.svg', renderBadgeSvg('dark', 'zack'));
   writeSvg('assets/badge-zoe-dark.svg', renderBadgeSvg('dark', 'zoe'));
 
-  // Seals (5)
-  const defaultDarkSeal = renderSealSvg('dark', 'crew');
-  writeSvg('assets/seal.svg', defaultDarkSeal);
-  writeSvg('assets/seal-dark.svg', defaultDarkSeal);
-  writeSvg('assets/seal-light.svg', renderSealSvg('light', 'crew'));
-  writeSvg('assets/seal-zack-dark.svg', renderSealSvg('dark', 'zack'));
-  writeSvg('assets/seal-zoe-dark.svg', renderSealSvg('dark', 'zoe'));
+  // Canonical 512x512 Serrated Tax-Stamp Verification Seals (9 PNGs + 9 exact-parity SVGs)
+  // Dark-identity polarity contract:
+  //   assets/seal.{png,svg}            = DARK default (Zero-Downtime Zack)
+  //   assets/seal-dark.{png,svg}       = DARK (Zero-Downtime Zack)
+  //   assets/seal-light.{png,svg}      = LIGHT (Zero-Downtime Zack)
+  //   assets/seal-zack.{png,svg}       = DARK default (Zero-Downtime Zack)
+  //   assets/seal-zack-dark.{png,svg}  = DARK (Zero-Downtime Zack)
+  //   assets/seal-zack-light.{png,svg} = LIGHT (Zero-Downtime Zack)
+  //   assets/seal-zoe.{png,svg}        = DARK default (Zero-Downtime Zoe)
+  //   assets/seal-zoe-dark.{png,svg}   = DARK (Zero-Downtime Zoe)
+  //   assets/seal-zoe-light.{png,svg}  = LIGHT (Zero-Downtime Zoe)
+  const zackDarkPng = renderSealPng('dark', 'zack', rootDir);
+  const zackLightPng = renderSealPng('light', 'zack', rootDir);
+  const zoeDarkPng = renderSealPng('dark', 'zoe', rootDir);
+  const zoeLightPng = renderSealPng('light', 'zoe', rootDir);
+
+  const zackDarkSvg = renderSealSvg('dark', 'zack', rootDir);
+  const zackLightSvg = renderSealSvg('light', 'zack', rootDir);
+  const zoeDarkSvg = renderSealSvg('dark', 'zoe', rootDir);
+  const zoeLightSvg = renderSealSvg('light', 'zoe', rootDir);
+
+  const sealOutputs = [
+    ['assets/seal', zackDarkPng, zackDarkSvg],
+    ['assets/seal-dark', zackDarkPng, zackDarkSvg],
+    ['assets/seal-light', zackLightPng, zackLightSvg],
+    ['assets/seal-zack', zackDarkPng, zackDarkSvg],
+    ['assets/seal-zack-dark', zackDarkPng, zackDarkSvg],
+    ['assets/seal-zack-light', zackLightPng, zackLightSvg],
+    ['assets/seal-zoe', zoeDarkPng, zoeDarkSvg],
+    ['assets/seal-zoe-dark', zoeDarkPng, zoeDarkSvg],
+    ['assets/seal-zoe-light', zoeLightPng, zoeLightSvg],
+  ];
+  for (const [base, pngBuf, svgText] of sealOutputs) {
+    writeBin(`${base}.png`, pngBuf);
+    writeSvg(`${base}.svg`, svgText);
+  }
 
   // Vector icons (2)
   writeSvg('assets/icons/icon-zack.svg', renderIconSvg('zack'));
   writeSvg('assets/icons/icon-zoe.svg', renderIconSvg('zoe'));
 
-  // Raster 512x512 RGBA PNGs (3)
+  // Raster 512x512 RGBA PNGs (3; preserves hand-vendored Dec 7 icons unless --force-raster)
   writeBin('assets/icons/icon-512.png', encodePng(512, 512, renderIconRgba(512, 'crew')));
   writeBin('assets/icons/icon-zack-512.png', encodePng(512, 512, renderIconRgba(512, 'zack')));
   writeBin('assets/icons/icon-zoe-512.png', encodePng(512, 512, renderIconRgba(512, 'zoe')));
 
-  // Multi-resolution ICOs (2: assets/favicon.ico + root favicon.ico)
+  // Multi-resolution ICOs (2; preserves hand-vendored Dec 7 favicons unless --force-raster)
   const icoFrames = [16, 32, 48].map((sz) => ({
     size: sz,
     data: encodeIcoDib(sz, renderIconRgba(sz, 'crew')),
@@ -782,7 +1776,8 @@ function buildAllAssets(rootDir = ROOT) {
 }
 
 if (require.main === module) {
-  const files = buildAllAssets(ROOT);
+  const forceRaster = process.argv.includes('--force-raster');
+  const files = buildAllAssets(ROOT, { forceRaster });
   process.stdout.write(`InfraSmith visual assets built (${files.length} files):\n`);
   for (const f of files) {
     process.stdout.write(`  ✓ ${f}\n`);
@@ -790,15 +1785,20 @@ if (require.main === module) {
 }
 
 module.exports = {
+  HAND_VENDORED_RASTER_ASSETS,
+  SEAL_PALETTES,
+  SEAL_ALTER_EGOS,
   buildAllAssets,
   escapeXml,
   assertSafeXmlComment,
   writeFileAtomic,
   renderLogoSvg,
   renderBadgeSvg,
+  renderSealPng,
   renderSealSvg,
   renderIconSvg,
   renderIconRgba,
+  decodePng,
   encodePng,
   encodeIco,
 };

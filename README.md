@@ -32,7 +32,7 @@
   <img src="https://img.shields.io/badge/activation-Standalone%20Standby-0b1117?style=flat-square&labelColor=06090d&color=94a3b8" alt="Standalone Standby">
   <img src="https://img.shields.io/badge/alter--egos-Zero--Downtime%20Zack%20%2F%20Zoe-0b1117?style=flat-square&labelColor=06090d&color=38bdf8" alt="Zero-Downtime Zack / Zoe">
   <img src="https://img.shields.io/badge/gates-IaC%20%C2%B7%20Rollback%20%3C60s%20%C2%B7%20FinOps-0b1117?style=flat-square&labelColor=06090d&color=f59e0b" alt="3 Gates: IaC · Rollback <60s · FinOps">
-  <img src="https://img.shields.io/badge/tests-159%20passing%20(19%20suites)-0b1117?style=flat-square&labelColor=06090d&color=22c55e" alt="159 tests passing across 19 suites">
+  <img src="https://img.shields.io/badge/tests-160%20passing%20(19%20suites)-0b1117?style=flat-square&labelColor=06090d&color=22c55e" alt="160 tests passing across 19 suites">
 </p>
 
 <p align="center">
@@ -354,7 +354,7 @@ All 5 architectural layers ship with **zero external runtime dependencies** and 
 
 ```bash
 npm test
-# runs: node --test test/*.test.js — 129 tests across 17 suites, 0 runtime dependencies
+# runs: node --test test/*.test.js — 160 tests across 19 suites, 0 runtime dependencies
 ```
 
 ### Code-Enforced Safety Invariants
@@ -369,29 +369,45 @@ npm test
 
 ## Crew Interface & Brand Assets
 
-InfraSmith maintains an explicit dark/light surface polarity convention across its **36** on-disk visual files:
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/seal-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/seal-light.png">
+    <img src="assets/seal.png" width="210" height="210" alt="InfraSmith — Zero-Downtime Zack 3-Gate Verified Serrated Tax-Stamp Seal">
+  </picture>
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/seal-zoe-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/seal-zoe-light.png">
+    <img src="assets/seal-zoe.png" width="210" height="210" alt="InfraSmith — Zero-Downtime Zoe 3-Gate Verified Serrated Tax-Stamp Seal">
+  </picture>
+</p>
 
-- **Vector SVGs (`assets/*.svg`):** Unsuffixed `logo.svg`, `badge.svg`, and `seal.svg` are **dark** (`#06090D`, identical to `*-dark.svg`); `*-light.svg` variants are **light** (`#F8FAFC`).
-- **Raster PNGs (`assets/*.png`):** Unsuffixed `hero-dual.png`, `zack.png`, and `zoe.png` are **light** (`#FFFFFF`); `*-dark.png` variants are **dark** (`#0D1117`); `*-sticker.png` variants are transparent RGBA.
+InfraSmith maintains an explicit dark-identity polarity convention across its **49** on-disk visual files:
+
+- **Verification Seals (`assets/seal*.{png,svg}`):** Canonical `512×512` serrated tax-stamp medallions (`2×` supersampled Lanczos-3, transparent outer canvas, exact PNG/SVG parity). Unsuffixed `seal.{png,svg}`, `seal-zack.{png,svg}`, and `seal-zoe.{png,svg}` are **dark** (`#06090D`, identical to `*-dark.{png,svg}`); `*-light.{png,svg}` variants are **light** (`#F8FAFC`).
+- **Vector Logos & Badges (`assets/logo*.svg`, `assets/badge*.svg`):** Unsuffixed `logo.svg` and `badge.svg` are **dark** (`#06090D`, identical to `*-dark.svg`); `*-light.svg` variants are **light** (`#F8FAFC`).
+- **Portrait & Hero PNGs (`assets/hero-dual*.png`, `assets/zack*.png`, `assets/zoe*.png`):** Unsuffixed `hero-dual.png`, `zack.png`, and `zoe.png` are **light** (`#FFFFFF`); `*-dark.png` variants are **dark** (`#0D1117`); `*-sticker.png` variants are transparent RGBA die-cut stickers.
 
 | Asset Class | Dark Surface (`#06090D` / `#0D1117`) | Light Surface (`#F8FAFC` / `#FFFFFF`) | Measured Dimensions / Format |
 | :--- | :--- | :--- | :--- |
 | **Dual Hero Banner** | [`assets/hero-dual-dark.png`](assets/hero-dual-dark.png) | [`assets/hero-dual.png`](assets/hero-dual.png) | `1600×760` HiDPI RGB PNG |
 | **Logo Wordmark** | [`assets/logo-dark.svg`](assets/logo-dark.svg) · [`assets/logo.svg`](assets/logo.svg) · [`assets/logo-zack-dark.svg`](assets/logo-zack-dark.svg) · [`assets/logo-zoe-dark.svg`](assets/logo-zoe-dark.svg) | [`assets/logo-light.svg`](assets/logo-light.svg) | `640×160` SVG |
 | **Status Badge** | [`assets/badge-dark.svg`](assets/badge-dark.svg) · [`assets/badge.svg`](assets/badge.svg) · [`assets/badge-zack-dark.svg`](assets/badge-zack-dark.svg) · [`assets/badge-zoe-dark.svg`](assets/badge-zoe-dark.svg) | [`assets/badge-light.svg`](assets/badge-light.svg) | `360×44` SVG |
-| **Verified Seal** | [`assets/seal-dark.svg`](assets/seal-dark.svg) · [`assets/seal.svg`](assets/seal.svg) · [`assets/seal-zack-dark.svg`](assets/seal-zack-dark.svg) · [`assets/seal-zoe-dark.svg`](assets/seal-zoe-dark.svg) | [`assets/seal-light.svg`](assets/seal-light.svg) | `240×240` SVG |
+| **Verified Seal (Default / Zack)** | [`assets/seal.png`](assets/seal.png) · [`assets/seal.svg`](assets/seal.svg) · [`assets/seal-dark.png`](assets/seal-dark.png) · [`assets/seal-dark.svg`](assets/seal-dark.svg) · [`assets/seal-zack.png`](assets/seal-zack.png) · [`assets/seal-zack.svg`](assets/seal-zack.svg) · [`assets/seal-zack-dark.png`](assets/seal-zack-dark.png) · [`assets/seal-zack-dark.svg`](assets/seal-zack-dark.svg) | [`assets/seal-light.png`](assets/seal-light.png) · [`assets/seal-light.svg`](assets/seal-light.svg) · [`assets/seal-zack-light.png`](assets/seal-zack-light.png) · [`assets/seal-zack-light.svg`](assets/seal-zack-light.svg) | `512×512` PNG & exact-parity SVG *(transparent serrated medallion)* |
+| **Verified Seal (Zoe)** | [`assets/seal-zoe.png`](assets/seal-zoe.png) · [`assets/seal-zoe.svg`](assets/seal-zoe.svg) · [`assets/seal-zoe-dark.png`](assets/seal-zoe-dark.png) · [`assets/seal-zoe-dark.svg`](assets/seal-zoe-dark.svg) | [`assets/seal-zoe-light.png`](assets/seal-zoe-light.png) · [`assets/seal-zoe-light.svg`](assets/seal-zoe-light.svg) | `512×512` PNG & exact-parity SVG *(transparent serrated medallion)* |
 | **Zack Portraits** | [`assets/zack-dark.png`](assets/zack-dark.png) | [`assets/zack.png`](assets/zack.png) · [`assets/zack-sticker.png`](assets/zack-sticker.png) *(transparent RGBA)* | `1024×1024` HiDPI PNG |
 | **Zoe Portraits** | [`assets/zoe-dark.png`](assets/zoe-dark.png) | [`assets/zoe.png`](assets/zoe.png) · [`assets/zoe-sticker.png`](assets/zoe-sticker.png) *(transparent RGBA)* | `1024×1024` HiDPI PNG |
-| **App Icons & Favicons** | [`assets/icons/icon-zack.svg`](assets/icons/icon-zack.svg) · [`assets/icons/icon-zoe.svg`](assets/icons/icon-zoe.svg) · [`assets/icons/icon-1024.png`](assets/icons/icon-1024.png) · [`assets/icons/icon-512.png`](assets/icons/icon-512.png) · [`assets/icons/icon-zack-512.png`](assets/icons/icon-zack-512.png) · [`assets/icons/icon-zoe-512.png`](assets/icons/icon-zoe-512.png) · [`assets/icons/icon-192.png`](assets/icons/icon-192.png) · [`assets/icons/apple-touch-icon.png`](assets/icons/apple-touch-icon.png) · [`assets/icons/favicon-48x48.png`](assets/icons/favicon-48x48.png) · [`assets/icons/favicon-32x32.png`](assets/icons/favicon-32x32.png) · [`assets/icons/favicon-16x16.png`](assets/icons/favicon-16x16.png) · [`assets/favicon.ico`](assets/favicon.ico) · [`favicon.ico`](favicon.ico) | — *(dark-only NOC icons)* | `512×512` SVG/PNG · `1024`/`192`/`180`/`48`/`32`/`16` PNG · multi-res ICO (`16`/`32`/`48`/`64`) |
+| **App Icons & Favicons** | [`assets/icons/icon-zack.svg`](assets/icons/icon-zack.svg) · [`assets/icons/icon-zoe.svg`](assets/icons/icon-zoe.svg) · [`assets/icons/icon-1024.png`](assets/icons/icon-1024.png) · [`assets/icons/icon-512.png`](assets/icons/icon-512.png) · [`assets/icons/icon-zack-512.png`](assets/icons/icon-zack-512.png) · [`assets/icons/icon-zoe-512.png`](assets/icons/icon-zoe-512.png) · [`assets/icons/icon-192.png`](assets/icons/icon-192.png) · [`assets/icons/apple-touch-icon.png`](assets/icons/apple-touch-icon.png) · [`assets/icons/favicon-48x48.png`](assets/icons/favicon-48x48.png) · [`assets/icons/favicon-32x32.png`](assets/icons/favicon-32x32.png) · [`assets/icons/favicon-16x16.png`](assets/icons/favicon-16x16.png) · [`assets/favicon.ico`](assets/favicon.ico) · [`favicon.ico`](favicon.ico) | — *(dark-only NOC icons)* | `512×512` SVG/PNG · `1024`/`192`/`180`/`48`/`32`/`16` PNG · multi-res ICO (`16`/`32`/`48`) |
 
-### Rebuilding Vector & Icon Assets (`npm run build:assets`)
+### Rebuilding Vector & Seal Assets (`npm run build:assets`)
 
 ```bash
 npm run build:assets
 # runs: node scripts/build-assets.js
 ```
 
-`scripts/build-assets.js` uses only Node.js built-ins to deterministically regenerate **22** assets—15 SVGs in `assets/`, 2 SVGs + 3 `512×512` PNGs in `assets/icons/`, and 2 multi-resolution `favicon.ico` files (`assets/favicon.ico` and root `favicon.ico`)—while leaving the **14** vendored raster art and icon PNGs (`hero-dual*.png`, `zack*.png`, `zoe*.png`, `icon-1024.png`, `icon-192.png`, `apple-touch-icon.png`, `favicon-*x*.png`) untouched.
+`scripts/build-assets.js` uses only Node.js built-ins to deterministically regenerate **30** assets—5 logo SVGs, 5 badge SVGs, 9 `512×512` serrated tax-stamp verification seal PNGs + 9 exact-parity seal SVGs in `assets/`, and 2 vector icons in `assets/icons/`—while preserving the **19** hand-vendored raster portraits, app icons, and multi-res favicons (`hero-dual*.png`, `zack*.png`, `zoe*.png`, `assets/icons/*.png`, `assets/favicon.ico`, `favicon.ico`) unless `--force-raster` is passed.
 
 ---
 

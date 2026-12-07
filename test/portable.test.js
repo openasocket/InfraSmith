@@ -147,11 +147,24 @@ test('portable: complete required repository layout and valid vendored visual as
     'assets/badge-light.svg',
     'assets/badge-zack-dark.svg',
     'assets/badge-zoe-dark.svg',
+    'assets/seal.png',
     'assets/seal.svg',
+    'assets/seal-dark.png',
     'assets/seal-dark.svg',
+    'assets/seal-light.png',
     'assets/seal-light.svg',
+    'assets/seal-zack.png',
+    'assets/seal-zack.svg',
+    'assets/seal-zack-dark.png',
     'assets/seal-zack-dark.svg',
+    'assets/seal-zack-light.png',
+    'assets/seal-zack-light.svg',
+    'assets/seal-zoe.png',
+    'assets/seal-zoe.svg',
+    'assets/seal-zoe-dark.png',
     'assets/seal-zoe-dark.svg',
+    'assets/seal-zoe-light.png',
+    'assets/seal-zoe-light.svg',
     'assets/favicon.ico',
     'assets/icons/icon-zack.svg',
     'assets/icons/icon-zoe.svg',
@@ -167,7 +180,20 @@ test('portable: complete required repository layout and valid vendored visual as
 
   // Binary & vector asset integrity spot-checks
   const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  for (const png of ['assets/icons/icon-512.png', 'assets/icons/icon-zack-512.png', 'assets/icons/icon-zoe-512.png']) {
+  for (const png of [
+    'assets/seal.png',
+    'assets/seal-dark.png',
+    'assets/seal-light.png',
+    'assets/seal-zack.png',
+    'assets/seal-zack-dark.png',
+    'assets/seal-zack-light.png',
+    'assets/seal-zoe.png',
+    'assets/seal-zoe-dark.png',
+    'assets/seal-zoe-light.png',
+    'assets/icons/icon-512.png',
+    'assets/icons/icon-zack-512.png',
+    'assets/icons/icon-zoe-512.png',
+  ]) {
     const buf = fs.readFileSync(path.join(ROOT, png));
     assert.ok(buf.subarray(0, 8).equals(pngSig), `Invalid PNG signature: ${png}`);
   }
