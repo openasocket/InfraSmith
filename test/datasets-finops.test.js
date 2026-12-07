@@ -20,7 +20,10 @@ const {
 } = require('../engine/datasets');
 
 const {
+  MAX_PLAN_FILE_BYTES,
+  MAX_ATTESTATION_BYTES,
   estimateOfflineFinopsDelta,
+  validatePrometheusAlertRules,
   computeSloBurnRates,
   auditRetentionTtls,
   validateSlsaProvenanceOffline,
@@ -827,5 +830,286 @@ test('queryCloudPricing and infra-audit.js --offline-finops --slo-budget --json 
   } finally {
     fs.rmSync(crewConfigDir, { recursive: true, force: true });
     fs.rmSync(projDir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// 9. Prometheus Alert Rule Parsing, Destroy Plans, GPU Pricing & > 8 MiB Caps
+// ============================================================================
+
+test('finops-offline: Prometheus rule parsing validates complete rules (inline/multiline/quoted) and flags missing expr, for, severity', () => {
+  const dir = makeTempDir('infrasmith-prom-rules-');
+  try {
+    writeFile(
+      dir,
+      'monitoring/prometheus-alerts.yaml',
+      [
+        'groups:',
+        '  - name: slo-burn-alerts',
+        '    rules:',
+        '      - alert: ApiFastBurnRate',
+        '        expr: |',
+        '          sum(rate(http_requests_total{status=~"5.."}[5m])) / sum(rate(http_requests_total[5m])) > 0.0144',
+        '        for: "5m"',
+        '        labels:',
+        '          severity: critical',
+        '      - alert: ApiSlowBurnRate',
+        '        expr: error_ratio_6h > 0.006',
+        '        for: 30m',
+        '        labels:',
+        '          severity: high',
+      ].join('\n')
+    );
+
+    writeFile(
+      dir,
+      'monitoring/slo-broken-rules.yml',
+      [
+        'groups:',
+        '  - name: broken-alerts',
+        '    rules:',
+        '      - alert: MissingExprAlert',
+        '        for: 5m',
+        '        labels:',
+        '          severity: high',
+        '      - alert: MissingForAndSeverity',
+        '        expr: up == 0',
+      ].join('\n')
+    );
+
+    // Non-Prometheus YAML matching filename pattern should be skipped cleanly.
+    writeFile(dir, 'monitoring/alert-metadata.yaml', 'owner: sre-team\ntier: gold\n');
+
+    const slo = computeSloBurnRates({ availabilityPct: 99.9, rollbackSloSeconds: 45 }, { targetDir: dir });
+    assert.equal(slo.prometheusAlerts.scanned, 2);
+    assert.equal(slo.prometheusAlerts.valid, 1);
+
+    const ids = new Set(slo.findings.map((f) => f.id));
+    assert.ok(ids.has('PROM-ALERT-EXPR-MISSING'), 'must flag missing PromQL expr');
+    assert.ok(ids.has('PROM-ALERT-FOR-MISSING'), 'must flag missing for: duration');
+    assert.ok(ids.has('PROM-ALERT-SEVERITY-MISSING'), 'must flag missing labels.severity');
+    assert.equal(
+      slo.findings.some((f) => f.file.includes('prometheus-alerts.yaml')),
+      false,
+      'valid Prometheus rules (including multiline expr and quoted for: "5m") must produce 0 findings'
+    );
+
+    const directProm = validatePrometheusAlertRules(dir, [
+      'monitoring/prometheus-alerts.yaml',
+      'monitoring/slo-broken-rules.yml',
+      'monitoring/alert-metadata.yaml',
+    ]);
+    assert.equal(directProm.scanned, 2);
+    assert.equal(directProm.valid, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('finops-offline: destroy plans compute exact negative cost deltas and handle replace/no-op actions cleanly', () => {
+  const crewConfigDir = makeTempDir('infrasmith-destroy-cfg-');
+  const projDir = makeTempDir('infrasmith-destroy-proj-');
+  try {
+    createFixtureCloudPricingBundle(crewConfigDir);
+
+    const destroyPlan = {
+      format_version: '1.2',
+      resource_changes: [
+        {
+          address: 'aws_instance.legacy_app',
+          type: 'aws_instance',
+          name: 'legacy_app',
+          change: {
+            actions: ['delete'],
+            before: { instance_type: 'm6i.large' }, // -$70/mo
+            after: null,
+          },
+        },
+        {
+          address: 'google_compute_instance.legacy_worker',
+          type: 'google_compute_instance',
+          name: 'legacy_worker',
+          change: {
+            actions: ['delete'],
+            before: { machine_type: 'e2-standard-4' }, // -$98/mo
+            after: null,
+          },
+        },
+        {
+          address: 'aws_instance.replaced_web',
+          type: 'aws_instance',
+          name: 'replaced_web',
+          change: {
+            actions: ['delete', 'create'],
+            before: { instance_type: 'm6i.large' }, // $70/mo
+            after: { instance_type: 't3.small' }, // $15/mo (delta -$55)
+          },
+        },
+        {
+          address: 'cloudflare_worker_script.steady',
+          type: 'cloudflare_worker_script',
+          name: 'steady',
+          change: {
+            actions: ['no-op'],
+            before: { name: 'steady' }, // $5/mo
+            after: { name: 'steady' }, // $5/mo (delta $0)
+          },
+        },
+      ],
+    };
+
+    const res = estimateOfflineFinopsDelta(destroyPlan, {
+      targetDir: projDir,
+      crewConfigDir,
+      finopsCapUsd: 100,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.verdict, 'pass');
+    assert.equal(res.baselineMonthlyUsd, 243);
+    assert.equal(res.proposedMonthlyUsd, 20);
+    assert.equal(res.deltaMonthlyUsd, -223);
+    assert.equal(res.byProvider.aws.baselineMonthlyUsd, 140);
+    assert.equal(res.byProvider.aws.proposedMonthlyUsd, 15);
+    assert.equal(res.byProvider.aws.deltaMonthlyUsd, -125);
+    assert.equal(res.byProvider.gcp.baselineMonthlyUsd, 98);
+    assert.equal(res.byProvider.gcp.proposedMonthlyUsd, 0);
+    assert.equal(res.byProvider.gcp.deltaMonthlyUsd, -98);
+    assert.equal(res.byProvider.cloudflare.deltaMonthlyUsd, 0);
+    assert.equal(res.findings.length, 0);
+  } finally {
+    fs.rmSync(crewConfigDir, { recursive: true, force: true });
+    fs.rmSync(projDir, { recursive: true, force: true });
+  }
+});
+
+test('finops-offline: GPU instance pricing computes exact monthly spend and enforces DomainCraft GPU & disk ceilings', () => {
+  const crewConfigDir = makeTempDir('infrasmith-gpu-cfg-');
+  const projDir = makeTempDir('infrasmith-gpu-proj-');
+  try {
+    createFixtureCloudPricingBundle(crewConfigDir, {
+      awsPricing: {
+        provider: 'aws',
+        instances: {
+          'p4d.24xlarge': { monthlyUsd: 23920, vcpu: 96, memoryGb: 1152, gpuCount: 8, gpuModel: 'A100' },
+          'g5.xlarge': { hourlyUsd: 1.006, gpuCount: 1, gpuModel: 'A10G' }, // 1.006 * 730 = 734.38
+        },
+      },
+      gcpPricing: {
+        provider: 'gcp',
+        compute: {
+          'a2-highgpu-1g': { monthlyUsd: 2680, gpuCount: 1, gpuModel: 'A100' },
+        },
+      },
+    });
+
+    writeFile(
+      projDir,
+      '.infrasmith.json',
+      JSON.stringify({
+        finopsCapUsd: 100000,
+        domaincraftCeilings: {
+          maxTrainingBudgetUsd: 5000,
+          maxDiskGb: 100,
+        },
+      })
+    );
+
+    const gpuPlan = {
+      resource_changes: [
+        {
+          address: 'aws_instance.train_a100',
+          type: 'aws_instance',
+          change: {
+            actions: ['create'],
+            before: null,
+            after: {
+              instance_type: 'p4d.24xlarge',
+              root_block_device: [{ volume_size: 80 }],
+            },
+          },
+        },
+        {
+          address: 'aws_instance.infer_a10g',
+          type: 'aws_instance',
+          change: {
+            actions: ['create'],
+            before: null,
+            after: {
+              instance_type: 'g5.xlarge',
+              count: 2, // 734.38 * 2 = 1468.76
+            },
+          },
+        },
+        {
+          address: 'google_compute_instance.gcp_gpu',
+          type: 'google_compute_instance',
+          change: {
+            actions: ['create'],
+            before: null,
+            after: {
+              machine_type: 'a2-highgpu-1g',
+              boot_disk: [{ initialize_params: [{ size: 50 }] }],
+            },
+          },
+        },
+      ],
+    };
+
+    const res = estimateOfflineFinopsDelta(gpuPlan, {
+      targetDir: projDir,
+      crewConfigDir,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.proposedMonthlyUsd, 28068.76);
+    assert.equal(res.gpuMonthlyUsd, 28068.76);
+    assert.equal(res.totalStorageGb, 130);
+    assert.equal(res.verdict, 'hard-block');
+    assert.ok(res.resources.every((r) => r.isGpu === true));
+    const ids = new Set(res.findings.map((f) => f.id));
+    assert.ok(ids.has('DOMAINCRAFT-GPU-BUDGET-EXCEEDED'), 'must emit DOMAINCRAFT-GPU-BUDGET-EXCEEDED');
+    assert.ok(ids.has('DOMAINCRAFT-DISK-CAP-EXCEEDED'), 'must emit DOMAINCRAFT-DISK-CAP-EXCEEDED');
+  } finally {
+    fs.rmSync(crewConfigDir, { recursive: true, force: true });
+    fs.rmSync(projDir, { recursive: true, force: true });
+  }
+});
+
+test('finops-offline: rejects > 8 MiB Terraform plan payloads and > 2 MiB SLSA attestations fail-closed', () => {
+  const crewConfigDir = makeTempDir('infrasmith-oversize-cfg-');
+  const workDir = makeTempDir('infrasmith-oversize-work-');
+  try {
+    createFixtureCloudPricingBundle(crewConfigDir);
+
+    const oversizedJsonPath = path.join(workDir, 'huge-plan.json');
+    const padJson = ' '.repeat(MAX_PLAN_FILE_BYTES + 128);
+    fs.writeFileSync(oversizedJsonPath, `{"resource_changes":[]}${padJson}`, 'utf8');
+    assert.ok(fs.statSync(oversizedJsonPath).size > MAX_PLAN_FILE_BYTES);
+
+    assert.throws(
+      () => estimateOfflineFinopsDelta(oversizedJsonPath, { targetDir: workDir, crewConfigDir }),
+      /exceeds maxBytes/i,
+      'JSON plan > 8 MiB must fail closed'
+    );
+
+    const oversizedTfPath = path.join(workDir, 'huge.tf');
+    fs.writeFileSync(oversizedTfPath, `# ${'a'.repeat(MAX_PLAN_FILE_BYTES + 128)}\n`, 'utf8');
+    assert.throws(
+      () => estimateOfflineFinopsDelta(oversizedTfPath, { targetDir: workDir, crewConfigDir }),
+      /exceeds maxBytes/i,
+      'HCL file > 8 MiB must fail closed'
+    );
+
+    const oversizedSlsaPath = path.join(workDir, 'huge-slsa.json');
+    fs.writeFileSync(oversizedSlsaPath, `{"_type":"x"}${' '.repeat(MAX_ATTESTATION_BYTES + 128)}`, 'utf8');
+    assert.throws(
+      () => validateSlsaProvenanceOffline(oversizedSlsaPath, { targetRoot: workDir, crewConfigDir }),
+      /exceeds maxBytes/i,
+      'SLSA provenance > 2 MiB must fail closed'
+    );
+  } finally {
+    fs.rmSync(crewConfigDir, { recursive: true, force: true });
+    fs.rmSync(workDir, { recursive: true, force: true });
   }
 });

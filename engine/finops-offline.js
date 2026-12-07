@@ -1276,7 +1276,7 @@ function validatePrometheusAlertRules(targetRoot, files) {
       if (currentAlert) {
         if (/^expr\s*:\s*\S+/i.test(trimmed) || /^expr\s*:\s*[|>][-+]?\s*$/i.test(trimmed)) {
           hasExpr = true;
-        } else if (/^for\s*:\s*\d+[smhdwy]/i.test(trimmed)) {
+        } else if (/^for\s*:\s*["']?\d+[smhdwy]["']?/i.test(trimmed)) {
           hasFor = true;
         } else if (/^severity\s*:\s*\S+/i.test(trimmed)) {
           hasSeverity = true;
@@ -1783,8 +1783,11 @@ module.exports = {
   DEFAULT_FINOPS_CAP_USD,
   DEFAULT_AVAILABILITY_PCT,
   DEFAULT_ROLLBACK_SLO_SECONDS,
+  MAX_PLAN_FILE_BYTES,
+  MAX_ATTESTATION_BYTES,
   parseHclResourceBlocks,
   estimateOfflineFinopsDelta,
+  validatePrometheusAlertRules,
   computeSloBurnRates,
   auditRetentionTtls,
   validateSlsaProvenanceOffline,

@@ -174,9 +174,25 @@ function clampSummaryBytes(value) {
   return Math.max(MIN_SUMMARY_BYTES, Math.min(MAX_ALLOWED_SUMMARY_BYTES, Math.floor(n)));
 }
 
+const AUTH_HEADER_SCRUB_RE = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/gi;
+const GENERIC_SECRET_SCRUB_RE =
+  /(\b(?:password|passwd|secret|api[_-]?key|app[_-]?key|access[_-]?token|auth[_-]?token|bearer[_-]?token|private[_-]?key)\b\s*[:=]\s*)(\\*["'`]?)([^"'`\\\s,}\]]{8,})\2/gi;
+
 function scrubString(value, maxLen = 200) {
-  const s = String(value || '');
+  let s = String(value || '');
   if (!s) return '';
+  AUTH_HEADER_SCRUB_RE.lastIndex = 0;
+  s = s.replace(AUTH_HEADER_SCRUB_RE, '[redacted]');
+  AUTH_HEADER_SCRUB_RE.lastIndex = 0;
+  GENERIC_SECRET_SCRUB_RE.lastIndex = 0;
+  s = s.replace(GENERIC_SECRET_SCRUB_RE, (full, prefix, quote, val) => {
+    if (/^(?:\$\{[A-Z0-9_]+\}|\[redacted\]|example|changeme|placeholder)$/i.test(val)) {
+      return full;
+    }
+    return `${prefix}${quote}[redacted]${quote}`;
+  });
+  GENERIC_SECRET_SCRUB_RE.lastIndex = 0;
+
   if (!findSensitiveMatch(s)) {
     return s.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, maxLen);
   }
@@ -893,8 +909,9 @@ function safeJsonParse(text) {
 
 function parseOpenTofuDiagnostics(parsed, tfRelDir) {
   const findings = [];
-  if (!parsed || !Array.isArray(parsed.diagnostics)) return findings;
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.diagnostics)) return findings;
   for (const diag of parsed.diagnostics) {
+    if (!diag || typeof diag !== 'object') continue;
     const sev = diag.severity === 'error' ? 'high' : 'medium';
     const relFile = diag.range && diag.range.filename ? toPosixRel(path.posix.join(tfRelDir, diag.range.filename)) : tfRelDir;
     const line = diag.range && diag.range.start && Number.isInteger(diag.range.start.line) ? diag.range.start.line : null;
@@ -916,6 +933,9 @@ function parseOpenTofuDiagnostics(parsed, tfRelDir) {
 function parseInfracostBreakdown(parsed, finopsCapUsd) {
   const findings = [];
   if (!parsed || typeof parsed !== 'object') return findings;
+  if (parsed.totalMonthlyCost === null || parsed.totalMonthlyCost === undefined || parsed.totalMonthlyCost === '') {
+    return findings;
+  }
   const monthly = Number(parsed.totalMonthlyCost);
   if (Number.isFinite(monthly) && Number.isFinite(finopsCapUsd) && monthly > finopsCapUsd) {
     findings.push(
@@ -934,8 +954,9 @@ function parseInfracostBreakdown(parsed, finopsCapUsd) {
 
 function parseTflintOutput(parsed, tfRelDir) {
   const findings = [];
-  if (!parsed || !Array.isArray(parsed.issues)) return findings;
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.issues)) return findings;
   for (const issue of parsed.issues) {
+    if (!issue || typeof issue !== 'object') continue;
     const relFile = issue.range && issue.range.filename ? toPosixRel(path.posix.join(tfRelDir, issue.range.filename)) : tfRelDir;
     const line = issue.range && issue.range.start && Number.isInteger(issue.range.start.line) ? issue.range.start.line : null;
     findings.push(
@@ -955,11 +976,13 @@ function parseTflintOutput(parsed, tfRelDir) {
 
 function parseTrivyConfigOutput(parsed) {
   const findings = [];
-  if (!parsed || !Array.isArray(parsed.Results)) return findings;
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.Results)) return findings;
   for (const res of parsed.Results) {
+    if (!res || typeof res !== 'object') continue;
     const targetFile = toPosixRel(res.Target || '.');
     const misconfigs = Array.isArray(res.Misconfigurations) ? res.Misconfigurations : [];
     for (const m of misconfigs) {
+      if (!m || typeof m !== 'object') continue;
       if (m.Status && String(m.Status).toUpperCase() === 'PASS') continue;
       findings.push(
         makeFinding({
@@ -981,6 +1004,7 @@ function parseConftestOutput(parsed) {
   const findings = [];
   if (!Array.isArray(parsed)) return findings;
   for (const entry of parsed) {
+    if (!entry || typeof entry !== 'object') continue;
     const file = toPosixRel(entry.filename || '.');
     const failures = Array.isArray(entry.failures) ? entry.failures : [];
     for (const f of failures) {
@@ -1016,6 +1040,7 @@ function parseHadolintOutput(parsed) {
   const findings = [];
   if (!Array.isArray(parsed)) return findings;
   for (const item of parsed) {
+    if (!item || typeof item !== 'object') continue;
     findings.push(
       makeFinding({
         id: item.code || 'HADOLINT',
@@ -1035,6 +1060,7 @@ function parseActionlintOutput(parsed) {
   const findings = [];
   if (!Array.isArray(parsed)) return findings;
   for (const item of parsed) {
+    if (!item || typeof item !== 'object') continue;
     findings.push(
       makeFinding({
         id: `ACTIONLINT-${String(item.kind || 'LINT').toUpperCase()}`,
@@ -1121,6 +1147,26 @@ function runCoreToolsAudit(targetRoot, files, opts = {}) {
       binaryPath: opts.binaryPaths && opts.binaryPaths[toolId] ? opts.binaryPaths[toolId] : undefined,
     };
 
+    const recordParsedToolResult = (id, res, parseFn, okStatus = 'ok', nonZeroStatus = 'findings', extra = {}) => {
+      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
+        recordTool(id, res.status, extra);
+        return;
+      }
+      const hasStdout = typeof res.stdout === 'string' && res.stdout.trim().length > 0;
+      const parsed = safeJsonParse(res.stdout);
+      if (hasStdout && parsed === null) {
+        recordTool(id, 'parse-error', { exitCode: res.exitCode, findings: 0, parseError: true, ...extra });
+        return;
+      }
+      const toolFindings = parseFn(parsed);
+      findings.push(...toolFindings);
+      recordTool(id, res.ok && toolFindings.length === 0 ? okStatus : toolFindings.length > 0 ? 'findings' : nonZeroStatus, {
+        exitCode: res.exitCode,
+        findings: toolFindings.length,
+        ...extra,
+      });
+    };
+
     if (toolId === 'opentofu') {
       if (tfRelDirs.length === 0) {
         recordTool(toolId, 'skipped', { reason: 'no .tf files' });
@@ -1130,14 +1176,7 @@ function runCoreToolsAudit(targetRoot, files, opts = {}) {
       const args = tfDir === '.' ? ['validate', '-json'] : [`-chdir=${tfDir}`, 'validate', '-json'];
       const res = runToolReadOnly('opentofu', args, perToolOpts);
       rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
-      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
-        recordTool(toolId, res.status);
-      } else {
-        const parsed = safeJsonParse(res.stdout);
-        const toolFindings = parseOpenTofuDiagnostics(parsed, tfDir === '.' ? '' : tfDir);
-        findings.push(...toolFindings);
-        recordTool(toolId, res.ok ? 'ok' : 'findings', { exitCode: res.exitCode, findings: toolFindings.length });
-      }
+      recordParsedToolResult(toolId, res, (parsed) => parseOpenTofuDiagnostics(parsed, tfDir === '.' ? '' : tfDir));
     } else if (toolId === 'infracost') {
       if (isRegulated && !INFRA_TOOL_CATALOG.infracost.enclaveSafe) {
         recordTool(toolId, 'skipped-enclave', { reason: `enclave=${enclavePosture}` });
@@ -1150,14 +1189,7 @@ function runCoreToolsAudit(targetRoot, files, opts = {}) {
       const tfDir = tfRelDirs[0];
       const res = runToolReadOnly('infracost', ['breakdown', '--path', tfDir, '--format', 'json'], perToolOpts);
       rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
-      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
-        recordTool(toolId, res.status);
-      } else {
-        const parsed = safeJsonParse(res.stdout);
-        const toolFindings = parseInfracostBreakdown(parsed, finopsCapUsd);
-        findings.push(...toolFindings);
-        recordTool(toolId, res.ok ? 'ok' : 'nonzero', { exitCode: res.exitCode, findings: toolFindings.length });
-      }
+      recordParsedToolResult(toolId, res, (parsed) => parseInfracostBreakdown(parsed, finopsCapUsd), 'ok', 'nonzero');
     } else if (toolId === 'tflint') {
       if (tfRelDirs.length === 0) {
         recordTool(toolId, 'skipped', { reason: 'no .tf files' });
@@ -1167,14 +1199,7 @@ function runCoreToolsAudit(targetRoot, files, opts = {}) {
       const args = tfDir === '.' ? ['--format', 'json'] : ['--chdir', tfDir, '--format', 'json'];
       const res = runToolReadOnly('tflint', args, perToolOpts);
       rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
-      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
-        recordTool(toolId, res.status);
-      } else {
-        const parsed = safeJsonParse(res.stdout);
-        const toolFindings = parseTflintOutput(parsed, tfDir === '.' ? '' : tfDir);
-        findings.push(...toolFindings);
-        recordTool(toolId, res.ok ? 'ok' : 'findings', { exitCode: res.exitCode, findings: toolFindings.length });
-      }
+      recordParsedToolResult(toolId, res, (parsed) => parseTflintOutput(parsed, tfDir === '.' ? '' : tfDir));
     } else if (toolId === 'trivy') {
       if (tfFiles.length === 0 && dockerfiles.length === 0 && composeFiles.length === 0 && manifestFiles.length === 0) {
         recordTool(toolId, 'skipped', { reason: 'no IaC/container files' });
@@ -1186,14 +1211,7 @@ function runCoreToolsAudit(targetRoot, files, opts = {}) {
         perToolOpts
       );
       rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
-      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
-        recordTool(toolId, res.status);
-      } else {
-        const parsed = safeJsonParse(res.stdout);
-        const toolFindings = parseTrivyConfigOutput(parsed);
-        findings.push(...toolFindings);
-        recordTool(toolId, res.ok ? 'ok' : 'findings', { exitCode: res.exitCode, findings: toolFindings.length });
-      }
+      recordParsedToolResult(toolId, res, (parsed) => parseTrivyConfigOutput(parsed));
     } else if (toolId === 'conftest') {
       const policyArgs = [];
       if (hasPolicyDir) {
@@ -1212,18 +1230,14 @@ function runCoreToolsAudit(targetRoot, files, opts = {}) {
         perToolOpts
       );
       rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
-      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
-        recordTool(toolId, res.status);
-      } else {
-        const parsed = safeJsonParse(res.stdout);
-        const toolFindings = parseConftestOutput(parsed);
-        findings.push(...toolFindings);
-        recordTool(toolId, res.ok ? 'ok' : 'findings', {
-          exitCode: res.exitCode,
-          findings: toolFindings.length,
-          ...(cisRegoDir ? { cisRegoApplied: true } : {}),
-        });
-      }
+      recordParsedToolResult(
+        toolId,
+        res,
+        (parsed) => parseConftestOutput(parsed),
+        'ok',
+        'findings',
+        cisRegoDir ? { cisRegoApplied: true } : {}
+      );
     } else if (toolId === 'hadolint') {
       if (dockerfiles.length === 0) {
         recordTool(toolId, 'skipped', { reason: 'no Dockerfiles' });
@@ -1231,14 +1245,7 @@ function runCoreToolsAudit(targetRoot, files, opts = {}) {
       }
       const res = runToolReadOnly('hadolint', ['-f', 'json', ...dockerfiles.slice(0, 16)], perToolOpts);
       rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
-      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
-        recordTool(toolId, res.status);
-      } else {
-        const parsed = safeJsonParse(res.stdout);
-        const toolFindings = parseHadolintOutput(parsed);
-        findings.push(...toolFindings);
-        recordTool(toolId, res.ok ? 'ok' : 'findings', { exitCode: res.exitCode, findings: toolFindings.length });
-      }
+      recordParsedToolResult(toolId, res, (parsed) => parseHadolintOutput(parsed));
     } else if (toolId === 'actionlint') {
       if (workflows.length === 0) {
         recordTool(toolId, 'skipped', { reason: 'no workflow files' });
@@ -1246,14 +1253,7 @@ function runCoreToolsAudit(targetRoot, files, opts = {}) {
       }
       const res = runToolReadOnly('actionlint', ['-format', '{{json .}}', ...workflows.slice(0, 16)], perToolOpts);
       rawOutputs[toolId] = { status: res.status, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
-      if (res.status === 'not-installed' || res.status === 'timeout' || res.status === 'error') {
-        recordTool(toolId, res.status);
-      } else {
-        const parsed = safeJsonParse(res.stdout);
-        const toolFindings = parseActionlintOutput(parsed);
-        findings.push(...toolFindings);
-        recordTool(toolId, res.ok ? 'ok' : 'findings', { exitCode: res.exitCode, findings: toolFindings.length });
-      }
+      recordParsedToolResult(toolId, res, (parsed) => parseActionlintOutput(parsed));
     }
   }
 
@@ -1770,10 +1770,12 @@ function parseCliArgs(argv) {
       opts.plan = args[++i];
     } else if (a.startsWith('--plan=')) {
       opts.plan = a.slice('--plan='.length);
-    } else if (a === '--slsa' && i + 1 < args.length) {
+    } else if ((a === '--slsa' || a === '--slsa-provenance') && i + 1 < args.length) {
       opts.slsa = args[++i];
     } else if (a.startsWith('--slsa=')) {
       opts.slsa = a.slice('--slsa='.length);
+    } else if (a.startsWith('--slsa-provenance=')) {
+      opts.slsa = a.slice('--slsa-provenance='.length);
     } else if (a === '--target' && i + 1 < args.length) {
       opts.target = args[++i];
     } else if (a.startsWith('--target=')) {
@@ -1853,6 +1855,13 @@ module.exports = {
   auditTerraformBackendLocking,
   auditWorktreeAndState,
   auditRolloutReadiness,
+  parseOpenTofuDiagnostics,
+  parseInfracostBreakdown,
+  parseTflintOutput,
+  parseTrivyConfigOutput,
+  parseConftestOutput,
+  parseHadolintOutput,
+  parseActionlintOutput,
   runCoreToolsAudit,
   buildCompactSummary,
   runDoctor,

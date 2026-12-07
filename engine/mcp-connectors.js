@@ -6,9 +6,19 @@
 // Zero external dependencies. Reuses lib/fs-safe.js, hooks/deploy.js,
 // hooks/guard.js, and hooks/enclave.js.
 
+const fs = require('node:fs');
 const path = require('node:path');
-const { readJsonObjectSafeSync, isPlainObject } = require('../lib/fs-safe');
-const { findSensitiveMatch, stripInvisibleChars } = require('../hooks/deploy');
+const {
+  readJsonObjectSafeSync,
+  assertNoSymlinksInAncestors,
+  isPlainObject,
+} = require('../lib/fs-safe');
+const {
+  findSensitiveMatch,
+  stripInvisibleChars,
+  normalizeUnicode,
+  decodeBase64Text,
+} = require('../hooks/deploy');
 const { findSecret } = require('../hooks/guard');
 const { normalizeEnclavePosture } = require('../hooks/enclave');
 
@@ -27,13 +37,37 @@ const ANSI_ESCAPE_RE =
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0080-\u009f]/g;
 
-// Neutralizes opening/closing untrusted data fence tags (including whitespace/case variants).
+// Neutralizes opening/closing untrusted data fence tags (including confusable angles,
+// confusable slashes, fullwidth chars, whitespace/case variants, and unclosed forms).
 const UNTRUSTED_FENCE_TAG_RE =
-  /[<\uFF1C]\s*\/?\s*untrusted_(?:external_human|event|cross_effort)_data\b[^>]*[>\uFF1E]?/gi;
+  /[<\uFF1C\uFE64\u27E8\u3008\u2329\u2039\u00AB]\s*(?:[/\\\uFF0F\u2215\u2044\u29F8\uFF3C\u29F5\u29F9\uFE68]\s*)?untrusted_[a-z0-9_]*data\b[^>\uFF1E\uFE65\u27E9\u3009\u232A\u203A\u00BB\n]*(?:[>\uFF1E\uFE65\u27E9\u3009\u232A\u203A\u00BB])?/gi;
 
-// Neutralizes Crew & InfraSmith wire-tag smuggling (e.g. [CREW-SYNC ...], [INFRASMITH-DEPLOY ...]).
-const WIRE_TAG_CLOSED_RE = /\[\s*(?:CREW|INFRASMITH)(?:-[A-Z0-9_]+)?(?:\s+[^\]]*)?\]/gi;
-const WIRE_TAG_UNCLOSED_RE = /\[\s*(?:CREW|INFRASMITH)-[A-Z0-9_]+\b/gi;
+// Neutralizes HTML-entity-encoded untrusted fence tags (e.g. &lt;/untrusted_external_human_data&gt;,
+// &#60;&#47;untrusted_external_human_data&#62;, &#x3c;&#x2f;..., &lt;&sol;...).
+const HTML_ENTITY_FENCE_TAG_RE =
+  /(?:&lt;|&#0*60;?|&#x0*3c;?|[<\uFF1C\uFE64\u27E8\u3008\u2329])\s*(?:\/|\\|&sol;|&bsol;|&#0*47;?|&#x0*2f;?|&#0*92;?|&#x0*5c;?|[\uFF0F\u2215\u2044\u29F8\uFF3C\u29F5\u29F9\uFE68])?\s*untrusted_[a-z0-9_]*data\b[^>\n]*(?:&gt;|&#0*62;?|&#x0*3e;?|[>\uFF1E\uFE65\u27E9\u3009\u232A])?/gi;
+
+// Neutralizes Crew & all 13-persona wire-tag smuggling (closed, unclosed, nested, fullwidth, HTML-entity).
+const WIRE_PREFIXES =
+  '(?:CREW|INFRASMITH|RAINMAKER|USERCHAMP|HEADHONCHO|PROPELLERHEAD|NECKBEARD|HIPSTER|EDGELORD|REDLINE|MEASUREUP|STORYTELLER|CLOUTCHASER|DEALMAKER)';
+const WIRE_TAG_CLOSED_RE = new RegExp(
+  `[\\[\\uFF3B]\\s*${WIRE_PREFIXES}(?:-[A-Z0-9_]+)?(?:\\s+(?:[^\\[\\]\\uFF3B\\uFF3D]|\\[REDACTED_WIRE_TAG\\])*)?[\\]\\uFF3D]`,
+  'gi'
+);
+const WIRE_TAG_NESTED_RE = new RegExp(
+  `[\\[\\uFF3B]\\s*${WIRE_PREFIXES}-(?:[^\\[\\]\\uFF3B\\uFF3D\\n]|\\[REDACTED_WIRE_TAG\\])*[\\]\\uFF3D]?`,
+  'gi'
+);
+const WIRE_TAG_UNCLOSED_RE = new RegExp(
+  `[\\[\\uFF3B]\\s*${WIRE_PREFIXES}-[A-Z0-9_]+\\b[^\\]\\uFF3D\\n]*`,
+  'gi'
+);
+const HTML_ENTITY_WIRE_TAG_RE = new RegExp(
+  `(?:&#0*91;?|&#x0*5b;?|&lbrack;|&lsqb;|\\[)\\s*${WIRE_PREFIXES}-[A-Z0-9_]+(?:\\s+[^\\]\\n]*?)?(?:&#0*93;?|&#x0*5d;?|&rbrack;|&rsqb;|\\])?`,
+  'gi'
+);
+const BASE64_SPAN_RE = /[A-Za-z0-9+/_-]{12,}={0,2}/g;
+const HTML_ENTITY_RE = /&(?:#\d{1,7}|#x[0-9a-f]{1,6}|lt|gt|sol|bsol|lbrack|rbrack|lsqb|rsqb|lowbar|quot|apos|amp);?/gi;
 
 // Secret patterns scrubbed from external MCP payloads.
 const PAYLOAD_SECRET_RES = [
@@ -66,24 +100,177 @@ const SAFE_PLACEHOLDER_RE =
 const MUTATING_SCOPE_RE =
   /\b(?:write|mutate|delete|destroy|remove|drop|admin|deploy|create|update|patch|put|post|exec|restart|scale|purge|apply)\b/i;
 
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', '[::1]', 'localhost']);
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '[::1]', 'localhost']);
+const ASCII_CONTROL_OR_NUL_RE = /[\x00-\x1f\x7f]/;
+const RAW_HTTP_URL_RE = /^(https?):\/\/([^/?#]+)(?:[/?#]|$)/i;
+const CANONICAL_IPV6_LOOPBACK_AUTH_RE = /^(\[::1\])(?::(\d{1,5}))?$/;
+const CANONICAL_HOST_PORT_AUTH_RE = /^([^:]+)(?::(\d{1,5}))?$/;
+const SAFE_CONNECTOR_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 function isEnvVarReference(value) {
   return typeof value === 'string' && ENV_VAR_REFERENCE_RE.test(value.trim());
 }
 
+function isValidPortString(portStr) {
+  if (portStr === undefined) return true;
+  if (!/^[1-9]\d{0,4}$/.test(portStr)) return false;
+  const num = Number(portStr);
+  return Number.isInteger(num) && num >= 1 && num <= 65535;
+}
+
 function isLoopbackUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (ASCII_CONTROL_OR_NUL_RE.test(trimmed)) return false;
+  if (/\s/.test(trimmed)) return false;
+  if (stripInvisibleChars(trimmed) !== trimmed) return false;
+
+  const rawMatch = RAW_HTTP_URL_RE.exec(trimmed);
+  if (!rawMatch) return false;
+
+  const authority = rawMatch[2];
+  // Reject userinfo (@), backslash authority confusion (\), or percent-encoded/zone-ID hosts (%).
+  if (authority.includes('@') || authority.includes('\\') || authority.includes('%')) {
+    return false;
+  }
+
+  let rawHostLower;
+  let portStr;
+  if (authority.startsWith('[')) {
+    const v6Match = CANONICAL_IPV6_LOOPBACK_AUTH_RE.exec(authority);
+    if (!v6Match) return false;
+    rawHostLower = v6Match[1].toLowerCase();
+    portStr = v6Match[2];
+  } else {
+    const hostMatch = CANONICAL_HOST_PORT_AUTH_RE.exec(authority);
+    if (!hostMatch) return false;
+    rawHostLower = hostMatch[1].toLowerCase();
+    portStr = hostMatch[2];
+    if (rawHostLower !== '127.0.0.1' && rawHostLower !== 'localhost') {
+      return false;
+    }
+  }
+
+  if (!isValidPortString(portStr)) return false;
+
   let parsed;
   try {
-    parsed = new URL(rawUrl.trim());
+    parsed = new URL(trimmed);
   } catch {
     return false;
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
   if (parsed.username || parsed.password) return false;
-  const host = parsed.hostname.toLowerCase();
-  return LOOPBACK_HOSTS.has(host);
+
+  const parsedHost = parsed.hostname.toLowerCase();
+  return parsedHost === rawHostLower && LOOPBACK_HOSTS.has(parsedHost);
+}
+
+function decodeHtmlEntities(input) {
+  const s = String(input == null ? '' : input);
+  if (!s.includes('&')) return s;
+  const named = {
+    lt: '<',
+    gt: '>',
+    sol: '/',
+    bsol: '\\',
+    lbrack: '[',
+    lsqb: '[',
+    rbrack: ']',
+    rsqb: ']',
+    lowbar: '_',
+    quot: '"',
+    apos: "'",
+    amp: '&',
+  };
+  return s.replace(HTML_ENTITY_RE, (match) => {
+    const body = match.slice(1, match.endsWith(';') ? -1 : undefined);
+    const lower = body.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(named, lower)) {
+      return named[lower];
+    }
+    let code = NaN;
+    if (lower.startsWith('#x')) {
+      code = parseInt(lower.slice(2), 16);
+    } else if (lower.startsWith('#')) {
+      code = parseInt(lower.slice(1), 10);
+    }
+    if (Number.isInteger(code) && code >= 0x20 && code <= 0x10ffff) {
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return match;
+      }
+    }
+    return match;
+  });
+}
+
+function formatSafeErrorValue(rawVal, maxLen = 48) {
+  const str = String(rawVal == null ? '' : rawVal);
+  if (!str) return '[empty]';
+  const normalized = normalizeUnicode(str);
+  if (
+    urlHasEmbeddedCredentials(str) ||
+    findSecret(str, 'full') ||
+    findSecret(normalized, 'full') ||
+    findSensitiveMatch(str) ||
+    findSensitiveMatch(normalized) ||
+    /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/i.test(str) ||
+    /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/i.test(normalized)
+  ) {
+    return '[REDACTED]';
+  }
+  for (const re of PAYLOAD_SECRET_RES) {
+    re.lastIndex = 0;
+    const hit = re.test(str) || re.test(normalized);
+    re.lastIndex = 0;
+    if (hit) return '[REDACTED]';
+  }
+  PAYLOAD_GENERIC_SECRET_RE.lastIndex = 0;
+  const genericHit = PAYLOAD_GENERIC_SECRET_RE.test(str) || PAYLOAD_GENERIC_SECRET_RE.test(normalized);
+  PAYLOAD_GENERIC_SECRET_RE.lastIndex = 0;
+  if (genericHit) return '[REDACTED]';
+
+  let clean = stripInvisibleChars(str.replace(ANSI_ESCAPE_RE, ''))
+    .replace(CONTROL_CHARS_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  clean = neutralizeWireTags(neutralizeBoundaryTags(clean));
+  if (!clean) return '[redacted]';
+  return clean.length > maxLen ? `${clean.slice(0, maxLen)}...` : clean;
+}
+
+function readConfigFileFailClosedSync(configPath, maxBytes = 64 * 1024) {
+  if (typeof configPath !== 'string' || !configPath.trim() || configPath.includes('\0')) {
+    throw new Error('Config path must be a non-empty string without NUL bytes');
+  }
+  const resolved = path.resolve(configPath.trim());
+  let st;
+  try {
+    st = fs.lstatSync(resolved);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return { exists: false, data: {} };
+    }
+    throw err;
+  }
+  if (st.isSymbolicLink()) {
+    throw new Error('Refusing symlinked --config file (fail closed)');
+  }
+  if (!st.isFile()) {
+    throw new Error('Refusing non-regular --config path (fail closed)');
+  }
+  try {
+    assertNoSymlinksInAncestors(resolved, null, 'config file');
+  } catch (err) {
+    if (err && /symlink/i.test(err.message)) {
+      throw new Error('Refusing symlink in --config ancestor directory (fail closed)');
+    }
+    throw err;
+  }
+  return readJsonObjectSafeSync(resolved, { maxBytes });
 }
 
 function urlHasEmbeddedCredentials(rawUrl) {
@@ -121,6 +308,7 @@ function truncateUtf8ToBytes(str, maxBytes) {
 
 function loadConnectorTemplates(options = {}) {
   const templatePath = options.templatePath || DEFAULT_TEMPLATES_PATH;
+  assertNoSymlinksInAncestors(templatePath, null, 'connector templates file');
   const { exists, data } = readJsonObjectSafeSync(templatePath, {
     maxBytes: MAX_TEMPLATES_FILE_BYTES,
   });
@@ -192,26 +380,27 @@ function resolveEnclaveState(config, opts) {
 }
 
 function scanConfigForSecrets(node, keyPath, forbiddenEnvVars, errors) {
+  const safeKeyPath = formatSafeErrorValue(keyPath, 64);
   if (typeof node === 'string') {
     const val = node.trim();
     if (!val || isEnvVarReference(val)) return;
 
     if (urlHasEmbeddedCredentials(val)) {
-      errors.push(`INV-16: Embedded URL credentials are forbidden at "${keyPath}"`);
+      errors.push(`INV-16: Embedded URL credentials are forbidden at "${safeKeyPath}"`);
     }
 
     const sensitive = findSensitiveMatch(val);
     if (sensitive && sensitive.kind === 'secret') {
-      errors.push(`INV-16: Detected embedded secret (${sensitive.view}) at "${keyPath}"`);
+      errors.push(`INV-16: Detected embedded secret (${sensitive.view}) at "${safeKeyPath}"`);
     }
 
     const secret = findSecret(val, 'full');
     if (secret) {
-      errors.push(`INV-16: Detected ${secret.kind} at "${keyPath}"`);
+      errors.push(`INV-16: Detected ${secret.kind} at "${safeKeyPath}"`);
     }
 
     if (/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/i.test(val)) {
-      errors.push(`INV-16: Embedded Authorization header token is forbidden at "${keyPath}"`);
+      errors.push(`INV-16: Embedded Authorization header token is forbidden at "${safeKeyPath}"`);
     }
     return;
   }
@@ -225,9 +414,10 @@ function scanConfigForSecrets(node, keyPath, forbiddenEnvVars, errors) {
 
   if (isPlainObject(node)) {
     for (const [k, v] of Object.entries(node)) {
-      const nextPath = keyPath ? `${keyPath}.${k}` : k;
+      const safeKey = formatSafeErrorValue(k, 48);
+      const nextPath = keyPath ? `${keyPath}.${safeKey}` : safeKey;
       if (forbiddenEnvVars.has(k.toUpperCase())) {
-        errors.push(`INV-16: Static credential env var "${k}" is forbidden for this connector`);
+        errors.push(`INV-16: Static credential env var "${safeKey}" is forbidden for this connector`);
       }
       if (typeof v === 'string') {
         const trimmed = v.trim();
@@ -238,7 +428,7 @@ function scanConfigForSecrets(node, keyPath, forbiddenEnvVars, errors) {
           SECRET_KEY_NAME_RE.test(k)
         ) {
           errors.push(
-            `INV-16: Embedded literal value for secret field "${nextPath}" is forbidden; use env-var-only auth`
+            `INV-16: Embedded literal value for secret field "${formatSafeErrorValue(nextPath, 64)}" is forbidden; use env-var-only auth`
           );
         }
       }
@@ -292,13 +482,18 @@ function validateConnectorConfig(connectorId, config = {}, opts = {}) {
 
   const template = templates && templates.connectors && templates.connectors[id];
   if (!template) {
+    const safeId = SAFE_CONNECTOR_ID_RE.test(id) ? id : formatSafeErrorValue(id, 32);
     return {
       valid: false,
-      connectorId: id,
+      connectorId: safeId,
       enclave: 'commercial',
       readOnly: true,
       authMode: 'env-var-only',
-      errors: [`Unknown MCP connector "${id}"`],
+      errors: [
+        SAFE_CONNECTOR_ID_RE.test(id)
+          ? `Unknown MCP connector "${safeId}"`
+          : 'Unknown MCP connector (invalid or unrecognized connector ID)',
+      ],
       warnings,
     };
   }
@@ -322,7 +517,7 @@ function validateConnectorConfig(connectorId, config = {}, opts = {}) {
     errors.push(`Connector "${id}" must remain strictly readOnly: true`);
   }
   if (cfg.authMode !== undefined && cfg.authMode !== 'env-var-only') {
-    errors.push(`INV-16: Connector "${id}" authMode must be "env-var-only" (got "${cfg.authMode}")`);
+    errors.push(`INV-16: Connector "${id}" authMode must be "env-var-only" (non-compliant authMode rejected)`);
   }
   if (cfg.maxResponseBytes !== undefined) {
     if (
@@ -364,20 +559,22 @@ function validateConnectorConfig(connectorId, config = {}, opts = {}) {
     }
   }
 
-  // 3. Read-only tool allowlist and scope enforcement.
+  // 3. Read-only tool allowlist and scope enforcement (never interpolate raw tools/scopes into errors).
   const allowlist = new Set(template.readOnlyToolsAllowlist || []);
   const requestedTools = extractRequestedTools(cfg, opts);
-  for (const tool of requestedTools) {
+  for (let i = 0; i < requestedTools.length; i += 1) {
+    const tool = requestedTools[i];
     if (!allowlist.has(tool)) {
       errors.push(
-        `Tool "${tool}" is outside readOnlyToolsAllowlist for connector "${id}" (mutating or unapproved tools are blocked)`
+        `Requested tool #${i + 1} is outside readOnlyToolsAllowlist for connector "${id}" (mutating or unapproved tools are blocked)`
       );
     }
   }
   if (Array.isArray(cfg.scopes)) {
-    for (const scope of cfg.scopes) {
+    for (let i = 0; i < cfg.scopes.length; i += 1) {
+      const scope = cfg.scopes[i];
       if (typeof scope === 'string' && MUTATING_SCOPE_RE.test(scope)) {
-        errors.push(`Mutating scope "${scope}" is forbidden for read-only connector "${id}"`);
+        errors.push(`Mutating scope #${i + 1} is forbidden for read-only connector "${id}"`);
       }
     }
   }
@@ -385,9 +582,7 @@ function validateConnectorConfig(connectorId, config = {}, opts = {}) {
   // 4. Regulated enclave isolation enforcement.
   const enclaveState = resolveEnclaveState(cfg, opts);
   if (enclaveState.unrecognized) {
-    errors.push(
-      `Unrecognized enclave posture "${enclaveState.unrecognized}" (fail closed)`
-    );
+    errors.push('Unrecognized enclave posture (fail closed)');
   } else if (enclaveState.regulated) {
     if (template.enclaveAllowed === false) {
       errors.push(
@@ -443,6 +638,215 @@ function validateConnectorConfig(connectorId, config = {}, opts = {}) {
   };
 }
 
+function textHasBoundaryTag(text) {
+  const s = String(text || '');
+  if (!s) return false;
+  const decoded = normalizeUnicode(decodeHtmlEntities(stripInvisibleChars(s)));
+  UNTRUSTED_FENCE_TAG_RE.lastIndex = 0;
+  HTML_ENTITY_FENCE_TAG_RE.lastIndex = 0;
+  const hit =
+    UNTRUSTED_FENCE_TAG_RE.test(s) ||
+    UNTRUSTED_FENCE_TAG_RE.test(decoded) ||
+    HTML_ENTITY_FENCE_TAG_RE.test(s) ||
+    HTML_ENTITY_FENCE_TAG_RE.test(decoded);
+  UNTRUSTED_FENCE_TAG_RE.lastIndex = 0;
+  HTML_ENTITY_FENCE_TAG_RE.lastIndex = 0;
+  return hit;
+}
+
+function textHasWireTag(text) {
+  const s = String(text || '');
+  if (!s) return false;
+  const decoded = normalizeUnicode(decodeHtmlEntities(stripInvisibleChars(s)));
+  for (const re of [WIRE_TAG_CLOSED_RE, WIRE_TAG_NESTED_RE, WIRE_TAG_UNCLOSED_RE, HTML_ENTITY_WIRE_TAG_RE]) {
+    re.lastIndex = 0;
+    const hit = re.test(s) || re.test(decoded);
+    re.lastIndex = 0;
+    if (hit) return true;
+  }
+  return false;
+}
+
+function textHasSecret(text) {
+  const s = String(text || '');
+  if (!s) return false;
+  const normalized = normalizeUnicode(stripInvisibleChars(s));
+  if (findSecret(s, 'full') || findSecret(normalized, 'full')) return true;
+  const sens = findSensitiveMatch(s) || findSensitiveMatch(normalized);
+  if (sens && sens.kind === 'secret') return true;
+  for (const re of PAYLOAD_SECRET_RES) {
+    re.lastIndex = 0;
+    const hit = re.test(s) || re.test(normalized);
+    re.lastIndex = 0;
+    if (hit) return true;
+  }
+  PAYLOAD_GENERIC_SECRET_RE.lastIndex = 0;
+  const genHit = PAYLOAD_GENERIC_SECRET_RE.test(s) || PAYLOAD_GENERIC_SECRET_RE.test(normalized);
+  PAYLOAD_GENERIC_SECRET_RE.lastIndex = 0;
+  return genHit;
+}
+
+function neutralizeBoundaryTags(text) {
+  let out = String(text == null ? '' : text);
+  for (let pass = 0; pass < 6; pass += 1) {
+    let next = out
+      .replace(UNTRUSTED_FENCE_TAG_RE, '[REDACTED_FENCE_TAG]')
+      .replace(HTML_ENTITY_FENCE_TAG_RE, '[REDACTED_FENCE_TAG]');
+
+    // Catch full-entity-encoded or fullwidth-letter-obfuscated boundary tags line by line
+    // without mangling benign non-ASCII text on unaffected lines.
+    if (next.includes('&') || /[^\x00-\x7f]/.test(next)) {
+      next = next
+        .split('\n')
+        .map((line) => {
+          if (!line.includes('&') && !/[^\x00-\x7f]/.test(line)) return line;
+          const decoded = normalizeUnicode(decodeHtmlEntities(line));
+          if (decoded === line) return line;
+          UNTRUSTED_FENCE_TAG_RE.lastIndex = 0;
+          const hasTag = UNTRUSTED_FENCE_TAG_RE.test(decoded);
+          UNTRUSTED_FENCE_TAG_RE.lastIndex = 0;
+          if (!hasTag) return line;
+          return decoded
+            .replace(UNTRUSTED_FENCE_TAG_RE, '[REDACTED_FENCE_TAG]')
+            .replace(HTML_ENTITY_FENCE_TAG_RE, '[REDACTED_FENCE_TAG]');
+        })
+        .join('\n');
+    }
+
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+function neutralizeWireTags(text) {
+  let out = String(text == null ? '' : text);
+  for (let pass = 0; pass < 6; pass += 1) {
+    let next = out
+      .replace(HTML_ENTITY_WIRE_TAG_RE, '[REDACTED_WIRE_TAG]')
+      .replace(WIRE_TAG_CLOSED_RE, '[REDACTED_WIRE_TAG]')
+      .replace(WIRE_TAG_NESTED_RE, '[REDACTED_WIRE_TAG]')
+      .replace(WIRE_TAG_UNCLOSED_RE, '[REDACTED_WIRE_TAG');
+
+    if (next.includes('&') || /[^\x00-\x7f]/.test(next)) {
+      next = next
+        .split('\n')
+        .map((line) => {
+          if (!line.includes('&') && !/[^\x00-\x7f]/.test(line)) return line;
+          const decoded = normalizeUnicode(decodeHtmlEntities(line));
+          if (decoded === line) return line;
+          if (!textHasWireTag(decoded)) return line;
+          return decoded
+            .replace(HTML_ENTITY_WIRE_TAG_RE, '[REDACTED_WIRE_TAG]')
+            .replace(WIRE_TAG_CLOSED_RE, '[REDACTED_WIRE_TAG]')
+            .replace(WIRE_TAG_NESTED_RE, '[REDACTED_WIRE_TAG]')
+            .replace(WIRE_TAG_UNCLOSED_RE, '[REDACTED_WIRE_TAG');
+        })
+        .join('\n');
+    }
+
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+function classifyEncodedPayload(candidate) {
+  const decoded = decodeBase64Text(candidate);
+  if (!decoded) return null;
+
+  const views = [decoded];
+  const nestedRe = new RegExp(BASE64_SPAN_RE.source, 'g');
+  let nm;
+  let nestedCount = 0;
+  while ((nm = nestedRe.exec(decoded)) !== null && nestedCount < 16) {
+    nestedCount += 1;
+    const nested = decodeBase64Text(nm[0]);
+    if (nested) views.push(nested);
+  }
+
+  for (const view of views) {
+    const cleanView = stripInvisibleChars(view.replace(ANSI_ESCAPE_RE, '')).replace(
+      CONTROL_CHARS_RE,
+      ''
+    );
+    if (textHasBoundaryTag(cleanView)) return '[REDACTED_FENCE_TAG]';
+    if (textHasWireTag(cleanView)) return '[REDACTED_WIRE_TAG]';
+    if (textHasSecret(cleanView)) return '[REDACTED_SECRET]';
+  }
+  return null;
+}
+
+function collectBase64Candidates(span) {
+  const out = [span];
+  if (!/[_\-/]/.test(span)) return out;
+  for (const delim of ['_', '-', '/']) {
+    const idx = span.indexOf(delim);
+    if (idx >= 0) {
+      const suffix = span.slice(idx + 1);
+      if (suffix.length >= 12 && !out.includes(suffix)) out.push(suffix);
+    }
+    for (const part of span.split(delim)) {
+      if (part.length >= 12 && !out.includes(part)) out.push(part);
+    }
+  }
+  return out;
+}
+
+function isPureBase64Line(line) {
+  const trimmed = String(line || '').trim();
+  if (trimmed.length < 8) return false;
+  const unpadded = trimmed.replace(/=+$/, '');
+  const pad = trimmed.length - unpadded.length;
+  if (pad > 2 || !unpadded) return false;
+  return /^[A-Za-z0-9+/_-]+$/.test(unpadded);
+}
+
+function neutralizeBase64Payloads(text) {
+  let out = String(text == null ? '' : text);
+
+  // 1. Multiline pure Base64 blocks (e.g., wrapped encoded PEM or tag breakouts).
+  if (out.includes('\n')) {
+    const lines = out.split('\n');
+    const resultLines = [];
+    let i = 0;
+    while (i < lines.length) {
+      if (isPureBase64Line(lines[i])) {
+        let j = i;
+        let joined = '';
+        while (j < lines.length && isPureBase64Line(lines[j]) && joined.length <= 8192) {
+          joined += lines[j].trim();
+          j += 1;
+        }
+        if (j - i >= 2 && joined.length >= 12) {
+          const replacement = classifyEncodedPayload(joined);
+          if (replacement) {
+            resultLines.push(replacement);
+            i = j;
+            continue;
+          }
+        }
+      }
+      resultLines.push(lines[i]);
+      i += 1;
+    }
+    out = resultLines.join('\n');
+  }
+
+  // 2. Inline single-line Base64 spans (standard & URL-safe, including nested Base64).
+  BASE64_SPAN_RE.lastIndex = 0;
+  out = out.replace(BASE64_SPAN_RE, (span) => {
+    for (const cand of collectBase64Candidates(span)) {
+      const replacement = classifyEncodedPayload(cand);
+      if (replacement) return replacement;
+    }
+    return span;
+  });
+  BASE64_SPAN_RE.lastIndex = 0;
+
+  return out;
+}
+
 function scrubPayloadSecrets(text) {
   let out = text;
   for (const re of PAYLOAD_SECRET_RES) {
@@ -485,17 +889,23 @@ function fenceExternalMcpPayload(sourceId, rawPayload, opts = {}) {
   cleaned = stripInvisibleChars(cleaned);
   cleaned = cleaned.replace(CONTROL_CHARS_RE, '');
 
-  // 2. Neutralize untrusted fence tag escapes (closing or nested opening tags).
-  cleaned = cleaned.replace(UNTRUSTED_FENCE_TAG_RE, '[REDACTED_FENCE_TAG]');
+  // 2. Neutralize untrusted fence tag escapes (raw, confusable-slash, fullwidth, HTML-entity, nested).
+  cleaned = neutralizeBoundaryTags(cleaned);
 
-  // 3. Neutralize [CREW-*] and [INFRASMITH-*] wire-tag smuggling.
-  cleaned = cleaned.replace(WIRE_TAG_CLOSED_RE, '[REDACTED_WIRE_TAG]');
-  cleaned = cleaned.replace(WIRE_TAG_UNCLOSED_RE, '[REDACTED_WIRE_TAG');
+  // 3. Neutralize [CREW-*] and persona wire-tag smuggling (closed, unclosed, HTML-entity, nested).
+  cleaned = neutralizeWireTags(cleaned);
 
-  // 4. Scrub leaked secrets/tokens.
+  // 4. Neutralize Base64-encoded fence tags, wire tags, and secrets (std, URL-safe, multiline, nested).
+  cleaned = neutralizeBase64Payloads(cleaned);
+
+  // 5. Scrub leaked plaintext secrets/tokens.
   cleaned = scrubPayloadSecrets(cleaned);
 
-  // 5. Enforce UTF-8 byte cap (default 8192, hard ceiling 16384) over the full fenced output.
+  // 6. Second fixed-point pass after secret/Base64 scrubbing in case replacements expose adjacent tokens.
+  cleaned = neutralizeBoundaryTags(cleaned);
+  cleaned = neutralizeWireTags(cleaned);
+
+  // 7. Enforce UTF-8 byte cap (default 8192, hard ceiling 16384) over the full fenced output.
   const requestedMax =
     opts && Number.isInteger(opts.maxBytes) && opts.maxBytes > 0
       ? opts.maxBytes
@@ -522,10 +932,7 @@ function fenceExternalMcpPayload(sourceId, rawPayload, opts = {}) {
 
   // Re-run fence-tag and wire-tag neutralization after truncation in case truncation
   // ever created a boundary artifact, while staying within effectiveMaxBytes.
-  cleaned = cleaned
-    .replace(UNTRUSTED_FENCE_TAG_RE, '[REDACTED_FENCE_TAG]')
-    .replace(WIRE_TAG_CLOSED_RE, '[REDACTED_WIRE_TAG]')
-    .replace(WIRE_TAG_UNCLOSED_RE, '[REDACTED_WIRE_TAG');
+  cleaned = neutralizeWireTags(neutralizeBoundaryTags(cleaned));
 
   if (Buffer.byteLength(cleaned, 'utf8') > maxBodyBytes) {
     cleaned = truncateUtf8ToBytes(cleaned, maxBodyBytes);
@@ -631,7 +1038,7 @@ function parseCliArgs(argv) {
       parsed.configPath = next;
       i += 1;
     } else {
-      return { error: `Unknown option: ${arg}` };
+      return { error: `Unknown option: ${formatSafeErrorValue(arg, 32)}` };
     }
   }
 
@@ -689,16 +1096,14 @@ function runCli(argv = process.argv.slice(2), io = {}) {
     let config = {};
     if (opts.configPath) {
       try {
-        const { exists, data } = readJsonObjectSafeSync(opts.configPath, {
-          maxBytes: 64 * 1024,
-        });
+        const { exists, data } = readConfigFileFailClosedSync(opts.configPath, 64 * 1024);
         if (!exists) {
-          stderr.write(`Error: Config file not found: ${opts.configPath}\n`);
+          stderr.write('Error: Config file not found\n');
           return 2;
         }
         config = data;
       } catch (err) {
-        stderr.write(`Error: Invalid config file: ${err.message}\n`);
+        stderr.write(`Error: Invalid config file: ${formatSafeErrorValue(err && err.message ? err.message : String(err), 120)}\n`);
         return 2;
       }
     }
@@ -740,6 +1145,8 @@ module.exports = {
   HARD_CAP_PAYLOAD_BYTES,
   FENCE_TAG_NAME,
   loadConnectorTemplates,
+  readConfigFileFailClosedSync,
+  formatSafeErrorValue,
   validateConnectorConfig,
   fenceExternalMcpPayload,
   isLoopbackUrl,

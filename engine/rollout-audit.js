@@ -1008,7 +1008,7 @@ function auditCodeMigrationContent(relPath, content) {
     }
 
     if (
-      (/\balter_column\s*\([^)]*\btype_\s*=/i.test(trimmed) ||
+      (/\balter_column\s*\(.*\btype_\s*=/i.test(trimmed) ||
         /\bALTER\s+COLUMN\b.*\b(?:SET\s+DATA\s+)?TYPE\b/i.test(trimmed)) &&
       !hasNearbyExpandContractMarker(rawLines, lineNum)
     ) {
@@ -1026,7 +1026,7 @@ function auditCodeMigrationContent(relPath, content) {
     }
 
     if (
-      (/\badd_column\s*\([^)]*\bnullable\s*=\s*False\b/i.test(trimmed) &&
+      (/\badd_column\s*\(.*\bnullable\s*=\s*False\b/i.test(trimmed) &&
         !/\bserver_default\s*=/i.test(trimmed)) ||
       (/\bADD\s+(?:COLUMN\s+)?[^,;]*\bNOT\s+NULL\b/i.test(trimmed) && !/\bDEFAULT\b/i.test(trimmed))
     ) {
