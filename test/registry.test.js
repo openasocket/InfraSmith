@@ -239,7 +239,7 @@ test('registry (b): install-all writes $CREW_CONFIG_DIR/registry/personas/infras
     assert.equal(evt.event, 'installed');
     assert.equal(evt.id, 'infrasmith');
     assert.equal(evt.handle, 'InfraSmith');
-    assert.equal(evt.version, '0.2.1');
+    assert.equal(evt.version, '0.2.2');
     assert.equal(evt.pipelinePriority, 70);
     assert.equal(evt.storeFile, '.infrasmith.json');
 
