@@ -1956,7 +1956,7 @@ if (require.main === module) {
         '                                    Configure SlopTimize (st) token-savings policy (default: CREW_SLOPTIMIZE_MODE or auto)',
         '  --no-sloptimize                   Disable SlopTimize (st) token savings (equivalent to --sloptimize=disabled)',
         '  --graph-nav[=auto|enabled|disabled]',
-        '                                    Configure RustyGraphify graph-navigation policy (default: CREW_GRAPH_NAVIGATION_MODE or auto)',
+        '                                    Configure CrewGraph (crew-graph) graph-navigation policy (default: CREW_GRAPH_NAVIGATION_MODE or auto)',
         '  --no-graph-nav                    Disable graph navigation (equivalent to --graph-nav=disabled)',
         '  --antigravity-mode=<skills|agents>',
         '                                    Configure Antigravity billing mode: skills (1x default, disables plugin agents/) or agents (restores plugin agents/)',

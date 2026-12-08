@@ -2,7 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -13,6 +15,9 @@ const {
   TOOL_INSTALL_RECIPES,
   PACKAGE_MANAGER_BINARIES,
   selectTargetTools,
+  resolveCrewGraphPrebuiltSpec,
+  verifySha256AgainstSums,
+  installCrewGraphPrebuilt,
   resolveInstallCommand,
   buildInstallPlan,
   executeInstallPlan,
@@ -32,6 +37,7 @@ const REQUIRED_TOOLS = [
   'actionlint',
   'syft',
   'cosign',
+  'crew-graph',
 ];
 
 const REQUIRED_PLATFORMS = ['darwin', 'linux', 'win32'];
@@ -46,10 +52,10 @@ function runInstallerCli(args, envOverride = {}) {
 }
 
 // ============================================================================
-// 1. Recipe & Catalog Coverage Across All 10 Tools and 3 Platforms
+// 1. Recipe & Catalog Coverage Across All 11 Tools and 3 Platforms
 // ============================================================================
 
-test('all 10 required tools have cross-platform recipes for darwin, linux, and win32', () => {
+test('all 11 required tools have cross-platform recipes for darwin, linux, and win32', () => {
   assert.deepEqual(Object.keys(INFRA_TOOL_CATALOG).sort(), [...REQUIRED_TOOLS].sort());
   assert.deepEqual(Object.keys(TOOL_INSTALL_RECIPES).sort(), [...REQUIRED_TOOLS].sort());
 
@@ -92,13 +98,14 @@ test('all 10 required tools have cross-platform recipes for darwin, linux, and w
 });
 
 test('selectTargetTools filters by category, tool IDs, aliases, and all', () => {
-  assert.equal(selectTargetTools({}).length, 10);
-  assert.equal(selectTargetTools({ categories: ['all'] }).length, 10);
+  assert.equal(selectTargetTools({}).length, 11);
+  assert.equal(selectTargetTools({ categories: ['all'] }).length, 11);
   assert.deepEqual(selectTargetTools({ categories: ['iac'] }), ['opentofu', 'tflint', 'conftest']);
   assert.deepEqual(selectTargetTools({ categories: ['finops'] }), ['infracost']);
   assert.deepEqual(selectTargetTools({ categories: ['security'] }), ['trivy', 'kubescape']);
   assert.deepEqual(selectTargetTools({ categories: ['ci-containers'] }), ['hadolint', 'actionlint']);
   assert.deepEqual(selectTargetTools({ categories: ['supply-chain'] }), ['syft', 'cosign']);
+  assert.deepEqual(selectTargetTools({ categories: ['graph'] }), ['crew-graph']);
   assert.deepEqual(selectTargetTools({ tools: ['tofu', 'trivy', 'opentofu'] }), ['opentofu', 'trivy']);
 });
 
@@ -141,7 +148,7 @@ test('executeInstallPlan in dryRun mode never invokes spawnFn across darwin, lin
       });
 
       assert.equal(plan.platform, plat);
-      assert.equal(plan.totalSelected, 10);
+      assert.equal(plan.totalSelected, 11);
 
       const report = executeInstallPlan(plan, {
         dryRun: true,
@@ -153,7 +160,7 @@ test('executeInstallPlan in dryRun mode never invokes spawnFn across darwin, lin
 
       assert.equal(spawnCalls, 0, `dryRun must never call spawnFn (${plat}, noSudo=${noSudo})`);
       assert.equal(report.dryRun, true);
-      assert.equal(report.summary.total, 10);
+      assert.equal(report.summary.total, 11);
       assert.equal(report.summary.installed, 0);
       assert.equal(report.summary.failed, 0);
 
@@ -368,4 +375,200 @@ test('parseCliArgs and --help work cleanly', () => {
   const helpRes = runInstallerCli(['--help']);
   assert.equal(helpRes.status, 0);
   assert.match(helpRes.stdout, /InfraSmith Cross-Platform Local CLI Tool Installer/);
+});
+
+// ============================================================================
+// 6. Option A: crew-graph prebuilt SHA-256 verification, cargo fallback & FlashMob deferral
+// ============================================================================
+
+test('crew-graph resolves SHA-256 prebuilt release first, falls back to public cargo install, and never references private rustygraphify', () => {
+  const prebuiltDarwin = resolveCrewGraphPrebuiltSpec({ platform: 'darwin', arch: 'arm64' });
+  assert.equal(prebuiltDarwin.asset, 'crew-graph-aarch64-apple-darwin.tar.gz');
+  assert.equal(
+    prebuiltDarwin.url,
+    'https://github.com/openasocket/crew-graph/releases/latest/download/crew-graph-aarch64-apple-darwin.tar.gz'
+  );
+  assert.equal(
+    prebuiltDarwin.sha256SumsUrl,
+    'https://github.com/openasocket/crew-graph/releases/latest/download/SHA256SUMS.txt'
+  );
+
+  // Prefer github-release when curl + tar exist
+  const prebuiltCmd = resolveInstallCommand('crew-graph', {
+    platform: 'darwin',
+    arch: 'arm64',
+    managers: { curl: '/usr/bin/curl', tar: '/usr/bin/tar', cargo: '/usr/local/bin/cargo' },
+  });
+  assert.equal(prebuiltCmd.manager, 'github-release');
+  assert.match(prebuiltCmd.display, /github-release \(SHA-256 verified\)/);
+  assert.equal(prebuiltCmd.homepage, 'https://github.com/openasocket/crew-graph');
+
+  // Fall back to cargo install --git https://github.com/openasocket/crew-graph.git --locked crew-graph
+  const cargoCmd = resolveInstallCommand('crew-graph', {
+    platform: 'linux',
+    arch: 'x64',
+    managers: { cargo: '/usr/local/bin/cargo' },
+  });
+  assert.equal(cargoCmd.manager, 'cargo');
+  assert.deepEqual(cargoCmd.args, [
+    'install',
+    '--git',
+    'https://github.com/openasocket/crew-graph.git',
+    '--locked',
+    'crew-graph',
+  ]);
+  assert.equal(
+    cargoCmd.display,
+    'cargo install --git https://github.com/openasocket/crew-graph.git --locked crew-graph'
+  );
+
+  // SHA-256 verification passes on valid digest and fails closed on mismatch or missing entry
+  const payload = Buffer.from('fake-crew-graph-archive-bytes');
+  const validSha = crypto.createHash('sha256').update(payload).digest('hex');
+  const sumsText = `${validSha}  crew-graph-aarch64-apple-darwin.tar.gz\n`;
+  assert.equal(verifySha256AgainstSums(payload, 'crew-graph-aarch64-apple-darwin.tar.gz', sumsText), validSha);
+  assert.throws(
+    () => verifySha256AgainstSums(Buffer.from('tampered'), 'crew-graph-aarch64-apple-darwin.tar.gz', sumsText),
+    /SHA-256 mismatch/
+  );
+  assert.throws(
+    () => verifySha256AgainstSums(payload, 'other-archive.tar.gz', sumsText),
+    /No SHA-256 checksum entry/
+  );
+});
+
+test('installCrewGraphPrebuilt verifies SHA-256 and installs atomically with shell: false; rejects bad checksums', () => {
+  const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'infrasmith-cg-prebuilt-'));
+  try {
+    const installDir = path.join(tmpDir, 'bin');
+    const archiveBytes = Buffer.from('deterministic-tar-gz-payload');
+    const goodSha = crypto.createHash('sha256').update(archiveBytes).digest('hex');
+    const calls = [];
+
+    const mockSpawn = (cmd, args, opts) => {
+      calls.push({ cmd, args, opts });
+      if (cmd === '/usr/bin/curl') {
+        const outIdx = args.indexOf('-o');
+        const dest = args[outIdx + 1];
+        const url = args[args.length - 1];
+        if (url.endsWith('SHA256SUMS.txt')) {
+          fs.writeFileSync(dest, `${goodSha}  crew-graph-aarch64-apple-darwin.tar.gz\n`, 'utf8');
+        } else {
+          fs.writeFileSync(dest, archiveBytes);
+        }
+        return { status: 0, stdout: '', stderr: '' };
+      }
+      if (cmd === '/usr/bin/tar') {
+        const cIdx = args.indexOf('-C');
+        const extractDir = args[cIdx + 1];
+        fs.writeFileSync(path.join(extractDir, 'crew-graph'), '#!/bin/sh\necho crew-graph\n', { mode: 0o755 });
+        return { status: 0, stdout: '', stderr: '' };
+      }
+      return { status: 1, stdout: '', stderr: 'unexpected command' };
+    };
+
+    const okRes = installCrewGraphPrebuilt({
+      platform: 'darwin',
+      arch: 'arm64',
+      env: { HOME: tmpDir },
+      managers: { curl: '/usr/bin/curl', tar: '/usr/bin/tar' },
+      spawnFn: mockSpawn,
+      installDir,
+    });
+    assert.equal(okRes.ok, true, `expected prebuilt install ok, got: ${okRes.error}`);
+    assert.equal(okRes.sha256, goodSha);
+    assert.equal(fs.existsSync(path.join(installDir, 'crew-graph')), true);
+    for (const call of calls) {
+      assert.equal(call.opts.shell, false);
+    }
+
+    // Tampered SHA-256 must fail closed and never invoke tar
+    let tarCalled = false;
+    const badRes = installCrewGraphPrebuilt({
+      platform: 'darwin',
+      arch: 'arm64',
+      env: { HOME: tmpDir },
+      managers: { curl: '/usr/bin/curl', tar: '/usr/bin/tar' },
+      installDir: path.join(tmpDir, 'bin-bad'),
+      spawnFn: (cmd, args) => {
+        if (cmd === '/usr/bin/tar') {
+          tarCalled = true;
+          return { status: 0 };
+        }
+        const dest = args[args.indexOf('-o') + 1];
+        const url = args[args.length - 1];
+        if (url.endsWith('SHA256SUMS.txt')) {
+          fs.writeFileSync(dest, `${'0'.repeat(64)}  crew-graph-aarch64-apple-darwin.tar.gz\n`, 'utf8');
+        } else {
+          fs.writeFileSync(dest, archiveBytes);
+        }
+        return { status: 0, stdout: '', stderr: '' };
+      },
+    });
+    assert.equal(badRes.ok, false);
+    assert.match(badRes.error, /SHA-256 mismatch/);
+    assert.equal(tarCalled, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('install-tools defers crew-graph to crew-flashmob when $CREW_CONFIG_DIR/graph-owner.json is owned by crew-flashmob, and installs cleanly in solo mode', () => {
+  const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'infrasmith-cg-owner-'));
+  try {
+    const crewDir = path.join(tmpDir, 'crew-config');
+    const soloEnv = { HOME: tmpDir, CREW_CONFIG_DIR: crewDir, PATH: '' };
+
+    // 1. Solo mode (no graph-owner.json) -> plans cargo install when cargo present
+    const soloPlan = buildInstallPlan({
+      platform: 'linux',
+      arch: 'x64',
+      tools: ['crew-graph'],
+      managers: { cargo: '/usr/local/bin/cargo' },
+      skipDetectInstalled: true,
+      env: soloEnv,
+    });
+    assert.equal(soloPlan.graphOwnership.ownedByFlashmob, false);
+    assert.equal(soloPlan.items[0].action, 'install');
+    assert.equal(soloPlan.items[0].manager, 'cargo');
+
+    // 2. CrewFlashMob installed ($CREW_CONFIG_DIR/graph-owner.json -> owner: crew-flashmob)
+    fs.mkdirSync(crewDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(crewDir, 'graph-owner.json'),
+      JSON.stringify({ schemaVersion: 1, owner: 'crew-flashmob' }) + '\n',
+      'utf8'
+    );
+
+    const deferredPlan = buildInstallPlan({
+      platform: 'linux',
+      arch: 'x64',
+      tools: ['crew-graph'],
+      managers: { cargo: '/usr/local/bin/cargo', curl: '/usr/bin/curl', tar: '/usr/bin/tar' },
+      skipDetectInstalled: true,
+      env: soloEnv,
+    });
+    assert.equal(deferredPlan.graphOwnership.ownedByFlashmob, true);
+    assert.equal(deferredPlan.managedByOwner, 1);
+    assert.equal(deferredPlan.items[0].action, 'managed-by-owner');
+    assert.equal(deferredPlan.items[0].managedBy, 'crew-flashmob');
+    assert.match(deferredPlan.items[0].note, /crew-flashmob graph refresh/);
+
+    let spawnCalls = 0;
+    const execReport = executeInstallPlan(deferredPlan, {
+      dryRun: false,
+      env: soloEnv,
+      spawnFn: () => {
+        spawnCalls += 1;
+        return { status: 0 };
+      },
+    });
+    assert.equal(spawnCalls, 0, 'must never spawn installer when crew-flashmob owns crew-graph');
+    assert.equal(execReport.summary.managedByOwner, 1);
+    assert.equal(execReport.summary.failed, 0);
+    assert.equal(execReport.results[0].status, 'managed-by-owner');
+    assert.equal(execReport.results[0].ok, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

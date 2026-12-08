@@ -8,6 +8,8 @@ dist/
 .env.*
 .sloptimize/
 .local/
+.crew/graph.json
+/.propellerhead-graph/
 /rustygraphify-out/
 .worktrees/
 worktrees/

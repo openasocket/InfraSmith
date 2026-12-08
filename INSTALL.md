@@ -43,7 +43,7 @@ Every subprocess call in `scripts/install-all.js` executes with `shell: false`, 
 | `--antigravity-agents` | Shorthand for `--antigravity-mode=agents` (4x custom plugin agents). |
 | `--sloptimize[=auto\|enabled\|disabled]` | Configure SlopTimize (`st`) token-condensed shell output policy (default: `CREW_SLOPTIMIZE_MODE` or `auto`). Bare `--sloptimize` sets `enabled`. Persisted to `$CREW_CONFIG_DIR/agents/infrasmith/config.json` (`toolingIntegration`). |
 | `--no-sloptimize` | Disable SlopTimize (`st`) command prefixing (equivalent to `--sloptimize=disabled`). |
-| `--graph-nav[=auto\|enabled\|disabled]` | Configure RustyGraphify graph-navigation policy (default: `CREW_GRAPH_NAVIGATION_MODE` or `auto`). Bare `--graph-nav` sets `enabled`. Persisted to `$CREW_CONFIG_DIR/agents/infrasmith/config.json` (`toolingIntegration`). |
+| `--graph-nav[=auto\|enabled\|disabled]` | Configure CrewGraph (`crew-graph`) graph-navigation policy (default: `CREW_GRAPH_NAVIGATION_MODE` or `auto`). Bare `--graph-nav` sets `enabled`. Persisted to `$CREW_CONFIG_DIR/agents/infrasmith/config.json` (`toolingIntegration`). |
 | `--no-graph-nav` | Disable graph navigation (equivalent to `--graph-nav=disabled`). |
 | `-h`, `--help` | Print CLI usage and exit `0`. |
 
@@ -142,7 +142,7 @@ InfraSmith keeps **0 standby bytes** on ordinary prompts and **never** auto-inst
 ### 1. Opt-In Local CLI Tool Installer (`scripts/install-tools.js`)
 
 ```bash
-# Check installed vs. missing status for all 10 optional CLI binaries:
+# Check installed vs. missing status for all 11 optional CLI binaries:
 npm run check:tools
 # (equivalent: node scripts/install-tools.js --check)
 
@@ -152,9 +152,10 @@ npm run install:tools -- --dry-run --category all
 # Install a specific category or tool list interactively:
 node scripts/install-tools.js --category iac,security
 node scripts/install-tools.js --tools opentofu,trivy,actionlint
+node scripts/install-tools.js --tools crew-graph
 ```
 
-- Covers all **10** local binaries across 5 categories: `iac` (`opentofu`, `tflint`, `conftest`), `finops` (`infracost`), `security` (`trivy`, `kubescape`), `ci-containers` (`hadolint`, `actionlint`), and `supply-chain` (`syft`, `cosign`).
+- Covers all **11** local binaries across 6 categories: `iac` (`opentofu`, `tflint`, `conftest`), `finops` (`infracost`), `security` (`trivy`, `kubescape`), `ci-containers` (`hadolint`, `actionlint`), `supply-chain` (`syft`, `cosign`), and `graph` (`crew-graph` from `https://github.com/openasocket/crew-graph` via SHA-256-verified prebuilt GitHub Releases or `cargo install --git https://github.com/openasocket/crew-graph.git --locked crew-graph`; automatically defers to `crew-flashmob` when `$CREW_CONFIG_DIR/graph-owner.json` declares `"owner": "crew-flashmob"`).
 - Supports `--check`/`--list`, `--dry-run`, `--category <csv>`, `--tools <csv>`, `--platform <darwin|linux|win32>`, `--no-sudo`, `--fail-fast`, and `--json`.
 - Enforces `shell: false` argv arrays, scrubbed child environments, Windows-safe invocation, and **zero `curl | sh` or `wget | sh` pipes**.
 
@@ -243,7 +244,7 @@ When installed standalone (outside an explicit Crew Studio orchestrator), InfraS
 - `ST_DISABLED=1` — hard-disables SlopTimize (`st`) command prefixing at runtime and installer resolution.
 - `CREW_SLOPTIMIZE_ENABLED=0` — runtime opt-out for SlopTimize (`st`) command prefixing.
 - `CREW_SLOPTIMIZE_PROMPT=<path>` — optional path to a regular, non-symlink `sloptimize.md` prompt file for lazy loading.
-- `CREW_GRAPH_NAVIGATION_MODE=auto|enabled|disabled` — configures RustyGraphify graph-navigation policy.
+- `CREW_GRAPH_NAVIGATION_MODE=auto|enabled|disabled` — configures CrewGraph (`crew-graph`) graph-navigation policy.
 - `CREW_GRAPH_NAVIGATION_ENABLED=0` — runtime opt-out for graph navigation.
 - `CREW_GRAPH_NAVIGATION_PROMPT=<path>` — optional path to a regular, non-symlink `graph-navigation.md` prompt file for lazy loading.
 

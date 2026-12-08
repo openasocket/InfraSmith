@@ -230,14 +230,14 @@ node engine/infra-audit.js --plan tfplan.json --offline-finops --slo-budget --en
 ### Opt-In Local CLI Tool Installer (`scripts/install-tools.js`) & `crew-persona.json` Discovery
 
 ```bash
-# Inspect installed vs. missing status for all 10 optional CLI tools:
+# Inspect installed vs. missing status for all 11 optional CLI tools:
 npm run check:tools
 
 # Preview OS-specific install commands without changing anything:
 npm run install:tools -- --dry-run --category all
 ```
 
-- Strictly **opt-in** (never auto-invoked by hooks or audits) covering all **10** local binaries across 5 categories: `iac` (`opentofu`, `tflint`, `conftest`), `finops` (`infracost`), `security` (`trivy`, `kubescape`), `ci-containers` (`hadolint`, `actionlint`), and `supply-chain` (`syft`, `cosign`).
+- Strictly **opt-in** (never auto-invoked by hooks or audits) covering all **11** local binaries across 6 categories: `iac` (`opentofu`, `tflint`, `conftest`), `finops` (`infracost`), `security` (`trivy`, `kubescape`), `ci-containers` (`hadolint`, `actionlint`), `supply-chain` (`syft`, `cosign`), and `graph` (`crew-graph`, standalone AGPL-3.0-only pure-Rust code-graph builder from `https://github.com/openasocket/crew-graph` with SHA-256-verified prebuilt releases + `cargo` fallback, automatically deferring when `$CREW_CONFIG_DIR/graph-owner.json` is owned by `crew-flashmob`).
 - Enforces `shell: false` argv arrays, scrubbed child environments, Windows-safe invocation, and **zero `curl | sh` or `wget | sh` pipes**.
 - `crew-persona.json` declares optional relative, repo-contained `"tooling"` auto-discovery metadata (`engine`, `toolInstaller`, `datasets: ["cloud-pricing"]`, `foundryBuiltins: ["infracost", "tofu", "actionlint", "trivy", "syft"]`, `mcpTemplates: "mcp/connectors.json"`).
 
@@ -346,7 +346,7 @@ All 5 architectural layers ship with **zero external runtime dependencies** and 
 
 1. **Manifests & Metadata** — `package.json`, `crew-persona.json`, 9-harness plugin/extension manifests (`.claude-plugin/`, `.codex-plugin/`, `.cursor-plugin/`, `.grok-plugin/`, `.github/plugin/`, `plugin.json`, `gemini-extension.json`), `.github/copilot-instructions.md`, `INSTALL.md`, `SPEC.md`, `CREW_PROTOCOL.md`, `LICENSE`, and `.crew/universe-links.json`.
 2. **Skills, Rules & Subagents** — Core, branch, and `/infrasmith-memory` skills (`skills/`), Cursor MDC rules ([`rules/infrasmith.mdc`](rules/infrasmith.mdc)), and native subagents ([`agents/infrasmith.md`](agents/infrasmith.md), [`agents/infrasmith-auditor.md`](agents/infrasmith-auditor.md)).
-3. **Runtime, Enclave & 3-Tier Memory** — Shared hook runtime & token budget helpers (`hooks/lib.js`), tri-state SlopTimize / RustyGraphify policy (`hooks/tooling.js`), 13-persona ensemble coordinator (`hooks/ensemble.js`), regulated GovCloud/BAA/PCI enclave & `DomainCraft` FinOps gate (`hooks/enclave.js`, `hooks/deploy.js`), and unified `$CREW_CONFIG_DIR` 3-Tier Memory engine (`hooks/memory.js`).
+3. **Runtime, Enclave & 3-Tier Memory** — Shared hook runtime & token budget helpers (`hooks/lib.js`), tri-state SlopTimize / standalone CrewGraph (`crew-graph`, with Option A `crew-flashmob` ownership handoff) policy (`hooks/tooling.js`), 13-persona ensemble coordinator (`hooks/ensemble.js`), regulated GovCloud/BAA/PCI enclave & `DomainCraft` FinOps gate (`hooks/enclave.js`, `hooks/deploy.js`), and unified `$CREW_CONFIG_DIR` 3-Tier Memory engine (`hooks/memory.js`).
 4. **Hooks & Harness Adapters** — Standalone standby activation coordinator (`hooks/activation.js`), `PreToolUse` guard (`hooks/guard.js`), `SessionStart`/`SubagentStart`/`UserPromptSubmit` hooks (`hooks/session-start.js`, `hooks/subagent-start.js`, `hooks/prompt.js`), Cursor lifecycle adapter (`hooks/cursor-adapter.js`), plus Pi (`pi-extension/`) and OpenCode (`.opencode/plugins/infrasmith.mjs`) adapters.
 5. **Engine, Installer, Assets & Verification** — Symlink-safe atomic I/O (`lib/fs-safe.js`), deterministic on-demand local audit engine & offline FinOps/SRE/MCP modules (`engine/infra-audit.js`, `engine/tool-runner.js`, `engine/rollout-audit.js`, `engine/datasets.js`, `engine/finops-offline.js`, `engine/mcp-connectors.js`, `mcp/connectors.json`), opt-in local CLI tool installer (`scripts/install-tools.js`), hermetic 9-harness auto-installer (`scripts/install-all.js`, `scripts/antigravity-mode.js`, `scripts/codex-config.js`, `scripts/cursor-sync.js`), deterministic SVG/PNG/ICO asset builder (`scripts/build-assets.js`), Dark/Light NOC visual `assets/`, Crew Spark (`✦`) starter recipes (`.crew/sparks.example.yaml`), and `node:test` verification suite (`test/*.test.js`).
 

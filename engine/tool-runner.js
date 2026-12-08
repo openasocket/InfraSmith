@@ -111,6 +111,14 @@ const INFRA_TOOL_CATALOG = Object.freeze({
     enclaveSafe: true,
     readOnlyOnly: true,
   }),
+  'crew-graph': Object.freeze({
+    id: 'crew-graph',
+    category: 'graph',
+    binaries: Object.freeze(['crew-graph']),
+    versionArgs: Object.freeze(['--version']),
+    enclaveSafe: true,
+    readOnlyOnly: true,
+  }),
 });
 
 const TOOL_ALIASES = Object.freeze({
@@ -164,6 +172,7 @@ const TOOL_SUBCOMMAND_ALLOWLISTS = Object.freeze({
   kubescape: new Set(['scan', 'version', '--version']),
   syft: new Set(['scan', 'packages', 'version', '--version']),
   cosign: new Set(['verify', 'verify-blob', 'verify-attestation', 'tree', 'triangulate', 'version', '--version']),
+  'crew-graph': new Set(['stats', 'deps', 'rdeps', 'blast-radius', 'cycles', 'symbol', 'version', '--version']),
 });
 
 const TRIVY_SCAN_SUBCOMMANDS = new Set(['config', 'fs', 'sbom']);

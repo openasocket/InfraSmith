@@ -37,6 +37,7 @@ const SKIPPED_DIRS = new Set([
   'node_modules',
   '.local',
   '.sloptimize',
+  '.propellerhead-graph',
   'rustygraphify-out',
   '.maestro',
   '.ai-audit',

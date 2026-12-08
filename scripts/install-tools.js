@@ -2,16 +2,20 @@
 'use strict';
 
 // InfraSmith Cross-Platform Local CLI Tool Installer (macOS / Linux / Windows).
-// Strictly explicit, user-invoked opt-in installer for all 10 InfraSmith audit tools
-// in engine/tool-runner.js INFRA_TOOL_CATALOG. Never invoked automatically by hooks
-// or engine/infra-audit.js.
+// Strictly explicit, user-invoked opt-in installer for all 11 InfraSmith audit &
+// code-graph tools in engine/tool-runner.js INFRA_TOOL_CATALOG. Never invoked
+// automatically by hooks or engine/infra-audit.js.
 // Security invariants:
 //   - shell: false everywhere (strict argv arrays; zero shell-pipe downloads)
 //   - scrubbed child environment via engine/tool-runner.js scrubChildEnv
 //   - Windows-safe invocation via engine/tool-runner.js resolveWindowsSafeInvocation
+//   - SHA-256 checksum verification for prebuilt openasocket/crew-graph releases
+//   - Option A ownership deferral when $CREW_CONFIG_DIR/graph-owner.json is owned by crew-flashmob
 //   - supports --check, --list, --dry-run, --category, --tools, --platform,
 //     --no-sudo, --fail-fast, --json, -h/--help
 
+const crypto = require('node:crypto');
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -22,8 +26,33 @@ const {
   findToolBinary,
   resolveWindowsSafeInvocation,
 } = require('../engine/tool-runner');
-const { isExecutableFileSync } = require('../lib/fs-safe');
-const { resolveWindowsPathExts } = require('../hooks/tooling');
+const {
+  assertNotSymlinkIfExists,
+  assertNoSymlinksInAncestors,
+  isExecutableFileSync,
+} = require('../lib/fs-safe');
+const {
+  FLASHMOB_OWNER,
+  CREW_GRAPH_REPO_URL,
+  resolveCrewConfigDir,
+  readGlobalGraphOwner,
+  resolveWindowsPathExts,
+} = require('../hooks/tooling');
+
+const CREW_GRAPH_RELEASE_BASE = `${CREW_GRAPH_REPO_URL}/releases/latest/download`;
+const CREW_GRAPH_RELEASE_ASSETS = Object.freeze({
+  darwin: Object.freeze({
+    arm64: 'crew-graph-aarch64-apple-darwin.tar.gz',
+    x64: 'crew-graph-x86_64-apple-darwin.tar.gz',
+  }),
+  linux: Object.freeze({
+    x64: 'crew-graph-x86_64-unknown-linux-gnu.tar.gz',
+    arm64: 'crew-graph-aarch64-unknown-linux-gnu.tar.gz',
+  }),
+  win32: Object.freeze({
+    x64: 'crew-graph-x86_64-pc-windows-msvc.zip',
+  }),
+});
 
 const INSTALLER_CATEGORIES = Object.freeze({
   iac: Object.freeze(['opentofu', 'tflint', 'conftest']),
@@ -31,6 +60,7 @@ const INSTALLER_CATEGORIES = Object.freeze({
   security: Object.freeze(['trivy', 'kubescape']),
   'ci-containers': Object.freeze(['hadolint', 'actionlint']),
   'supply-chain': Object.freeze(['syft', 'cosign']),
+  graph: Object.freeze(['crew-graph']),
 });
 
 const VALID_CATEGORIES = Object.freeze(new Set([...Object.keys(INSTALLER_CATEGORIES), 'all']));
@@ -237,6 +267,50 @@ const TOOL_INSTALL_RECIPES = Object.freeze({
       Object.freeze({ manager: 'go', args: Object.freeze(['install', 'github.com/sigstore/cosign/v2/cmd/cosign@latest']) }),
     ]),
   }),
+  'crew-graph': Object.freeze({
+    homepage: CREW_GRAPH_REPO_URL,
+    releaseBaseUrl: CREW_GRAPH_RELEASE_BASE,
+    releaseAssets: CREW_GRAPH_RELEASE_ASSETS,
+    darwin: Object.freeze([
+      Object.freeze({
+        manager: 'cargo',
+        args: Object.freeze([
+          'install',
+          '--git',
+          'https://github.com/openasocket/crew-graph.git',
+          '--locked',
+          'crew-graph',
+        ]),
+        note: 'Builds crew-graph (25 languages, zero C deps) into ~/.cargo/bin; prebuilt SHA-256-verified binaries are preferred when curl and tar are available.',
+      }),
+    ]),
+    linux: Object.freeze([
+      Object.freeze({
+        manager: 'cargo',
+        args: Object.freeze([
+          'install',
+          '--git',
+          'https://github.com/openasocket/crew-graph.git',
+          '--locked',
+          'crew-graph',
+        ]),
+        note: 'Builds crew-graph (25 languages, zero C deps) into ~/.cargo/bin; prebuilt SHA-256-verified binaries are preferred when curl and tar are available.',
+      }),
+    ]),
+    win32: Object.freeze([
+      Object.freeze({
+        manager: 'cargo',
+        args: Object.freeze([
+          'install',
+          '--git',
+          'https://github.com/openasocket/crew-graph.git',
+          '--locked',
+          'crew-graph',
+        ]),
+        note: 'Builds crew-graph (25 languages, zero C deps) into %USERPROFILE%\\.cargo\\bin; prebuilt SHA-256-verified binaries are also available at https://github.com/openasocket/crew-graph/releases/latest.',
+      }),
+    ]),
+  }),
 });
 
 const PACKAGE_MANAGER_BINARIES = Object.freeze({
@@ -246,6 +320,9 @@ const PACKAGE_MANAGER_BINARIES = Object.freeze({
   pacman: Object.freeze(['pacman']),
   snap: Object.freeze(['snap']),
   go: Object.freeze(['go']),
+  cargo: Object.freeze(['cargo']),
+  curl: Object.freeze(['curl']),
+  tar: Object.freeze(['tar']),
   winget: Object.freeze(['winget']),
   scoop: Object.freeze(['scoop']),
   choco: Object.freeze(['choco']),
@@ -272,12 +349,32 @@ function buildSearchEnv(env = process.env, options = {}) {
   const rawPath = String(safeEnv.PATH || safeEnv.Path || '');
   const rawDirs = rawPath.split(sep).filter(Boolean);
   const home = getHomeDir(safeEnv);
+  let crewBinDir = null;
+  try {
+    crewBinDir = path.join(resolveCrewConfigDir(safeEnv), 'bin');
+  } catch {
+    crewBinDir = null;
+  }
   const extraDirs =
     options.includeDefaultDirs === false
       ? []
       : isWin
-        ? [path.join(home, 'scoop', 'shims'), path.join(home, 'go', 'bin'), path.join(home, '.local', 'bin')]
-        : ['/opt/homebrew/bin', '/usr/local/bin', path.posix.join('/', 'home', 'linuxbrew', '.linuxbrew', 'bin'), path.join(home, '.local', 'bin'), path.join(home, 'go', 'bin')];
+        ? [
+            path.join(home, 'scoop', 'shims'),
+            path.join(home, 'go', 'bin'),
+            path.join(home, '.cargo', 'bin'),
+            path.join(home, '.local', 'bin'),
+            ...(crewBinDir ? [crewBinDir] : []),
+          ]
+        : [
+            '/opt/homebrew/bin',
+            '/usr/local/bin',
+            path.posix.join('/', 'home', 'linuxbrew', '.linuxbrew', 'bin'),
+            path.join(home, '.local', 'bin'),
+            path.join(home, '.cargo', 'bin'),
+            path.join(home, 'go', 'bin'),
+            ...(crewBinDir ? [crewBinDir] : []),
+          ];
   const merged = [...new Set([...rawDirs, ...extraDirs])].join(sep);
   safeEnv.PATH = merged;
   return safeEnv;
@@ -351,10 +448,200 @@ function selectTargetTools({ tools = [], categories = [] } = {}) {
   return allIds.filter((id) => wantedIds.has(id));
 }
 
+function resolveCrewGraphPrebuiltSpec({ platform = process.platform, arch = process.arch } = {}) {
+  const plat = normalizePlatform(platform);
+  const platAssets = CREW_GRAPH_RELEASE_ASSETS[plat];
+  if (!platAssets) return null;
+  const asset = platAssets[arch];
+  if (!asset) return null;
+  return {
+    platform: plat,
+    arch,
+    asset,
+    url: `${CREW_GRAPH_RELEASE_BASE}/${asset}`,
+    sha256SumsUrl: `${CREW_GRAPH_RELEASE_BASE}/SHA256SUMS.txt`,
+    binaryName: plat === 'win32' ? 'crew-graph.exe' : 'crew-graph',
+  };
+}
+
+function verifySha256AgainstSums(buffer, assetName, sha256SumsText) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    throw new Error(`Empty download buffer for ${assetName}`);
+  }
+  const lines = String(sha256SumsText || '').split(/\r?\n/);
+  let expectedHex = null;
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const parts = line.split(/\s+/);
+    if (parts.length < 2) continue;
+    const digest = parts[0].toLowerCase();
+    const file = parts[1].replace(/^\*/, '');
+    if (file === assetName || path.posix.basename(file) === assetName) {
+      if (!/^[0-9a-f]{64}$/.test(digest)) {
+        throw new Error(`Invalid SHA-256 digest format in SHA256SUMS.txt for ${assetName}`);
+      }
+      expectedHex = digest;
+      break;
+    }
+  }
+  if (!expectedHex) {
+    throw new Error(`No SHA-256 checksum entry found in SHA256SUMS.txt for ${assetName}`);
+  }
+  const actualHex = crypto.createHash('sha256').update(buffer).digest('hex');
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  const actualBuf = Buffer.from(actualHex, 'hex');
+  if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+    throw new Error(`SHA-256 mismatch for ${assetName}: expected ${expectedHex}, got ${actualHex}`);
+  }
+  return actualHex;
+}
+
+function findExtractedRegularBinary(extractDir, binaryName, maxDepth = 4) {
+  const stack = [{ dir: extractDir, depth: 0 }];
+  while (stack.length > 0) {
+    const { dir, depth } = stack.pop();
+    const entries = fs.readdirSync(dir);
+    for (const name of entries) {
+      const full = path.join(dir, name);
+      const st = fs.lstatSync(full);
+      if (st.isSymbolicLink()) {
+        throw new Error(`Refusing symlink in extracted release archive: ${name}`);
+      }
+      if (st.isFile() && name === binaryName) {
+        return full;
+      }
+      if (st.isDirectory() && depth < maxDepth) {
+        stack.push({ dir: full, depth: depth + 1 });
+      }
+    }
+  }
+  return null;
+}
+
+function installCrewGraphPrebuilt({
+  platform = process.platform,
+  arch = process.arch,
+  env = process.env,
+  managers = {},
+  spawnFn = spawnSync,
+  timeoutMs = 120000,
+  installDir = null,
+} = {}) {
+  const spec = resolveCrewGraphPrebuiltSpec({ platform, arch });
+  if (!spec) {
+    return { ok: false, exitCode: -1, error: `No prebuilt crew-graph archive for ${platform}/${arch}` };
+  }
+  if (!managers.curl || !managers.tar) {
+    return { ok: false, exitCode: -1, error: 'curl and tar are required for prebuilt crew-graph install' };
+  }
+
+  const home = getHomeDir(env);
+  const targetDir = installDir ? path.resolve(installDir) : path.join(home, '.local', 'bin');
+  const targetBin = path.join(targetDir, spec.binaryName);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'infrasmith-crew-graph-'));
+  const sumsPath = path.join(tmpDir, 'SHA256SUMS.txt');
+  const archivePath = path.join(tmpDir, spec.asset);
+  const extractDir = path.join(tmpDir, 'extract');
+
+  try {
+    fs.mkdirSync(extractDir, { recursive: true, mode: 0o700 });
+    const dlSums = spawnFn(
+      managers.curl,
+      ['-fsSL', '--proto', '=https', '--tlsv1.2', '-o', sumsPath, spec.sha256SumsUrl],
+      { env, encoding: 'utf8', timeout: timeoutMs, windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    if (!dlSums || dlSums.error || dlSums.status !== 0) {
+      return {
+        ok: false,
+        exitCode: dlSums && typeof dlSums.status === 'number' ? dlSums.status : -1,
+        error:
+          (dlSums && dlSums.error && dlSums.error.message) ||
+          String((dlSums && (dlSums.stderr || dlSums.stdout)) || 'Failed to download SHA256SUMS.txt').trim().slice(0, 400),
+      };
+    }
+
+    const dlArchive = spawnFn(
+      managers.curl,
+      ['-fsSL', '--proto', '=https', '--tlsv1.2', '-o', archivePath, spec.url],
+      { env, encoding: 'utf8', timeout: timeoutMs, windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    if (!dlArchive || dlArchive.error || dlArchive.status !== 0) {
+      return {
+        ok: false,
+        exitCode: dlArchive && typeof dlArchive.status === 'number' ? dlArchive.status : -1,
+        error:
+          (dlArchive && dlArchive.error && dlArchive.error.message) ||
+          String((dlArchive && (dlArchive.stderr || dlArchive.stdout)) || `Failed to download ${spec.asset}`).trim().slice(0, 400),
+      };
+    }
+
+    const sumsText = fs.readFileSync(sumsPath, 'utf8');
+    const archiveBuf = fs.readFileSync(archivePath);
+    const sha256 = verifySha256AgainstSums(archiveBuf, spec.asset, sumsText);
+
+    const tarArgs = spec.asset.endsWith('.zip')
+      ? ['-xf', archivePath, '-C', extractDir]
+      : ['-xzf', archivePath, '-C', extractDir];
+    const untar = spawnFn(managers.tar, tarArgs, {
+      env,
+      encoding: 'utf8',
+      timeout: timeoutMs,
+      windowsHide: true,
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (!untar || untar.error || untar.status !== 0) {
+      return {
+        ok: false,
+        exitCode: untar && typeof untar.status === 'number' ? untar.status : -1,
+        error:
+          (untar && untar.error && untar.error.message) ||
+          String((untar && (untar.stderr || untar.stdout)) || `Failed to extract ${spec.asset}`).trim().slice(0, 400),
+      };
+    }
+
+    const extractedBin = findExtractedRegularBinary(extractDir, spec.binaryName);
+    if (!extractedBin) {
+      return { ok: false, exitCode: -1, error: `Extracted archive did not contain ${spec.binaryName}` };
+    }
+
+    const stopDir = home ? path.resolve(home) : path.dirname(targetDir);
+    assertNoSymlinksInAncestors(targetBin, stopDir, 'crew-graph install target');
+    assertNotSymlinkIfExists(targetBin, 'crew-graph install target');
+    fs.mkdirSync(targetDir, { recursive: true, mode: 0o755 });
+    assertNoSymlinksInAncestors(targetBin, stopDir, 'crew-graph install target');
+
+    const tmpTarget = path.join(targetDir, `.${spec.binaryName}.${process.pid}.${Date.now()}.tmp`);
+    try {
+      fs.copyFileSync(extractedBin, tmpTarget);
+      if (spec.platform !== 'win32') {
+        fs.chmodSync(tmpTarget, 0o755);
+      }
+      fs.renameSync(tmpTarget, targetBin);
+    } finally {
+      if (fs.existsSync(tmpTarget)) {
+        try {
+          fs.unlinkSync(tmpTarget);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
+    return { ok: true, exitCode: 0, error: null, installedPath: targetBin, sha256 };
+  } catch (err) {
+    return { ok: false, exitCode: -1, error: err && err.message ? err.message : String(err) };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 function resolveInstallCommand(
   toolId,
   {
     platform = process.platform,
+    arch = process.arch,
     managers = {},
     noSudo = false,
     isRoot = typeof process.getuid === 'function' ? process.getuid() === 0 : false,
@@ -364,6 +651,22 @@ function resolveInstallCommand(
   const plat = normalizePlatform(platform);
   const recipe = TOOL_INSTALL_RECIPES[canonicalId];
   if (!recipe) return null;
+
+  if (canonicalId === 'crew-graph') {
+    const prebuilt = resolveCrewGraphPrebuiltSpec({ platform: plat, arch });
+    if (prebuilt && managers.curl && managers.tar) {
+      return {
+        manager: 'github-release',
+        prebuilt,
+        binary: managers.curl,
+        args: ['-fsSL', '--proto', '=https', '--tlsv1.2', prebuilt.url],
+        display: `github-release (SHA-256 verified) ${prebuilt.url}`,
+        note: `Downloads SHA-256-verified ${prebuilt.asset} from openasocket/crew-graph releases into ~/.local/bin (fallback: cargo install --git https://github.com/openasocket/crew-graph.git --locked crew-graph).`,
+        homepage: recipe.homepage,
+      };
+    }
+  }
+
   const strategies = recipe[plat] || [];
 
   for (const strat of strategies) {
@@ -406,6 +709,7 @@ function resolveInstallCommand(
 function buildInstallPlan(options = {}) {
   const env = options.env || process.env;
   const platform = normalizePlatform(options.platform || process.platform);
+  const arch = options.arch || process.arch;
   const managers =
     options.managers ||
     detectPackageManagers(env, {
@@ -423,6 +727,7 @@ function buildInstallPlan(options = {}) {
       : typeof process.getuid === 'function'
         ? process.getuid() === 0
         : false;
+  const globalOwner = readGlobalGraphOwner(env, { failClosed: false });
 
   const items = selectedIds.map((id) => {
     const spec = INFRA_TOOL_CATALOG[id];
@@ -430,7 +735,27 @@ function buildInstallPlan(options = {}) {
       ? null
       : detectInstalledTool(id, env, { platform, includeDefaultDirs: options.includeDefaultDirs });
     const installedPath = found ? found.path : null;
-    const plan = resolveInstallCommand(id, { platform, managers, noSudo, isRoot });
+
+    if (id === 'crew-graph' && globalOwner.ownedByFlashmob) {
+      return {
+        id,
+        category: TOOL_INSTALLER_CATEGORY[id] || spec.category,
+        binaries: [...spec.binaries],
+        installed: Boolean(installedPath),
+        installedPath,
+        action: 'managed-by-owner',
+        managedBy: FLASHMOB_OWNER,
+        manager: null,
+        binary: null,
+        args: [],
+        command: null,
+        note: `Graph tooling is owned by ${FLASHMOB_OWNER} ($CREW_CONFIG_DIR/graph-owner.json); read .crew/graph.json read-only and use \`crew-flashmob graph refresh\` to rebuild.`,
+        homepage: CREW_GRAPH_REPO_URL,
+        suggestedManagers: [],
+      };
+    }
+
+    const plan = resolveInstallCommand(id, { platform, arch, managers, noSudo, isRoot });
     return {
       id,
       category: TOOL_INSTALLER_CATEGORY[id] || spec.category,
@@ -442,7 +767,9 @@ function buildInstallPlan(options = {}) {
         : plan && plan.binary
           ? 'install'
           : 'manual-required',
+      managedBy: null,
       manager: plan ? plan.manager : null,
+      prebuilt: plan && plan.prebuilt ? plan.prebuilt : null,
       binary: plan ? plan.binary : null,
       args: plan ? plan.args : [],
       command: plan ? plan.display : null,
@@ -454,9 +781,17 @@ function buildInstallPlan(options = {}) {
 
   return {
     platform,
+    arch,
     managers: Object.keys(managers).sort(),
+    managerPaths: { ...managers },
+    graphOwnership: {
+      owner: globalOwner.owner,
+      ownedByFlashmob: globalOwner.ownedByFlashmob,
+      ownerFile: globalOwner.ownerFile,
+    },
     totalSelected: items.length,
-    alreadyInstalled: items.filter((i) => i.installed).length,
+    alreadyInstalled: items.filter((i) => i.installed && i.action === 'already-installed').length,
+    managedByOwner: items.filter((i) => i.action === 'managed-by-owner').length,
     toInstall: items.filter((i) => i.action === 'install').length,
     manualRequired: items.filter((i) => i.action === 'manual-required').length,
     items,
@@ -473,6 +808,12 @@ function executeInstallPlan(plan, options = {}) {
 
   const results = [];
   for (const item of plan.items) {
+    if (item.action === 'managed-by-owner') {
+      const rec = { ...item, status: 'managed-by-owner', ok: true };
+      results.push(rec);
+      if (onProgress) onProgress(rec);
+      continue;
+    }
     if (item.action === 'already-installed') {
       const rec = { ...item, status: 'skipped-installed', ok: true };
       results.push(rec);
@@ -489,6 +830,31 @@ function executeInstallPlan(plan, options = {}) {
       const rec = { ...item, status: 'would-install', ok: true };
       results.push(rec);
       if (onProgress) onProgress(rec);
+      continue;
+    }
+
+    if (item.manager === 'github-release' && item.id === 'crew-graph') {
+      const preRes = installCrewGraphPrebuilt({
+        platform: plan.platform,
+        arch: plan.arch || process.arch,
+        env,
+        managers: plan.managerPaths || {},
+        spawnFn,
+        timeoutMs,
+        installDir: options.installDir || null,
+      });
+      const rec = {
+        ...item,
+        status: preRes.ok ? 'installed' : 'failed',
+        ok: preRes.ok,
+        exitCode: preRes.exitCode,
+        installedPath: preRes.installedPath || item.installedPath,
+        sha256: preRes.sha256 || null,
+        error: preRes.error || null,
+      };
+      results.push(rec);
+      if (onProgress) onProgress(rec);
+      if (!preRes.ok && failFast) break;
       continue;
     }
 
@@ -538,14 +904,17 @@ function executeInstallPlan(plan, options = {}) {
   const installedCount = results.filter((r) => r.status === 'installed').length;
   const failedCount = results.filter((r) => r.status === 'failed').length;
   const manualCount = results.filter((r) => r.status === 'manual-required').length;
+  const managedByOwnerCount = results.filter((r) => r.status === 'managed-by-owner').length;
 
   return {
     platform: plan.platform,
     dryRun,
     managers: plan.managers,
+    graphOwnership: plan.graphOwnership || null,
     summary: {
       total: plan.totalSelected,
       alreadyInstalled: plan.alreadyInstalled,
+      managedByOwner: managedByOwnerCount,
       installed: installedCount,
       wouldInstall: results.filter((r) => r.status === 'would-install').length,
       failed: failedCount,
@@ -646,8 +1015,8 @@ function printUsage() {
       '',
       'Options:',
       '  --dry-run                       Preview exact install plan without installing anything',
-      '  --check, --list                 Show installed vs. missing status for all 10 tools',
-      '  --category <csv>                Filter by category: iac,finops,security,ci-containers,supply-chain,all',
+      '  --check, --list                 Show installed vs. missing status for all 11 tools',
+      '  --category <csv>                Filter by category: iac,finops,security,ci-containers,supply-chain,graph,all',
       '  --tools <csv>                   Install specific tool IDs only (comma-separated)',
       '  --platform <darwin|linux|win32> Override OS target for --dry-run inspection',
       '  --no-sudo                       Skip Linux root package managers (use user-space managers only)',
@@ -655,7 +1024,7 @@ function printUsage() {
       '  --json                          Output compact machine-readable JSON summary',
       '  -h, --help                      Show this help text',
       '',
-      'Supported tools (10):',
+      'Supported tools (11):',
       `  ${Object.keys(INFRA_TOOL_CATALOG).join(', ')}`,
       '',
       'Note: InfraSmith NEVER silently installs tools during audits; this script is strictly opt-in.',
@@ -702,7 +1071,11 @@ function main(argv = process.argv.slice(2)) {
     inheritStdio: !opts.json && !opts.dryRun,
     onProgress: (rec) => {
       if (opts.json) return;
-      if (rec.status === 'skipped-installed') {
+      if (rec.status === 'managed-by-owner') {
+        console.log(
+          `  [owner]   ${rec.id.padEnd(12)} (${rec.category.padEnd(13)}) ${rec.note}`
+        );
+      } else if (rec.status === 'skipped-installed') {
         console.log(
           `  [ok]      ${rec.id.padEnd(12)} (${rec.category.padEnd(13)}) already installed at ${rec.installedPath}`
         );
@@ -733,8 +1106,8 @@ function main(argv = process.argv.slice(2)) {
     if (!opts.dryRun && s.installed > 0) {
       const hint =
         plan.platform === 'win32'
-          ? 'Ensure %USERPROFILE%\\go\\bin, %USERPROFILE%\\.local\\bin, and %USERPROFILE%\\scoop\\shims are on PATH.'
-          : 'Ensure ~/.local/bin and ~/go/bin are on PATH, then run `npm run check:tools` to verify.';
+          ? 'Ensure %USERPROFILE%\\go\\bin, %USERPROFILE%\\.cargo\\bin, %USERPROFILE%\\.local\\bin, and %USERPROFILE%\\scoop\\shims are on PATH.'
+          : 'Ensure ~/.local/bin, ~/.cargo/bin, and ~/go/bin are on PATH, then run `npm run check:tools` to verify.';
       console.log(`Tip: ${hint}`);
     }
   }
@@ -749,6 +1122,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  CREW_GRAPH_RELEASE_BASE,
+  CREW_GRAPH_RELEASE_ASSETS,
   INSTALLER_CATEGORIES,
   VALID_CATEGORIES,
   TOOL_INSTALLER_CATEGORY,
@@ -760,6 +1135,9 @@ module.exports = {
   detectInstalledTool,
   normalizePlatform,
   selectTargetTools,
+  resolveCrewGraphPrebuiltSpec,
+  verifySha256AgainstSums,
+  installCrewGraphPrebuilt,
   resolveInstallCommand,
   resolveWindowsSafeInvocation,
   buildInstallPlan,

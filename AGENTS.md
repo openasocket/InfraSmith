@@ -27,8 +27,8 @@ Read IaC, CI/CD, IAM, DomainCraft, `.infrasmith.json`, peers, enclave:
 
 ## Graph Navigation (On-Demand)
 
-- **SlopTimize:** Unless `disabled`/`ST_DISABLED=1`, if `command -v st`, prefix cmds with `st` & lazy-load `sloptimize.md` (`$CREW_SLOPTIMIZE_PROMPT`); else run normally.
-- **Graph Nav:** Cross-file code only (skip single-file/non-code/pure-IaC/unconfigured): check `command -v st rustygraphify` + `test -f rustygraphify-out/graph.json` or `st graph stats`; lazy-load `graph-navigation.md` (`$CREW_GRAPH_NAVIGATION_PROMPT`/`executiveModel.graphNavigationPromptPath` in `$CREW_CONFIG_DIR/registry.json`)—skip cleanly otherwise.
+- **SlopTimize:** Unless `disabled`/`ST_DISABLED=1`, if `command -v st`, prefix `st` & lazy-load `sloptimize.md` (`$CREW_SLOPTIMIZE_PROMPT`); else normal cmds.
+- **Graph Nav:** Cross-file code (skip single-file/non-code/pure-IaC/unconfigured): check `command -v st crew-graph` + `test -f .crew/graph.json` or `st graph stats` (`--owner infrasmith --respect-owner` or `crew-flashmob graph refresh`); lazy-load `graph-navigation.md` (`$CREW_GRAPH_NAVIGATION_PROMPT`/`executiveModel.graphNavigationPromptPath` in `$CREW_CONFIG_DIR/registry.json`)—skip cleanly otherwise.
 
 ## Grounded Candor (Anti-Sycophancy)
 

@@ -14,7 +14,7 @@ Build **`InfraSmith`** (`openasocket/InfraSmith`), a 100% standalone, zero-depen
 
 ```text
 InfraSmith/
-├── .gitignore                              # Ignores /rustygraphify-out/, .sloptimize/, and local temp/runtime artifacts
+├── .gitignore                              # Ignores .crew/graph.json, /.propellerhead-graph/, /rustygraphify-out/, .sloptimize/, and local temp/runtime artifacts
 ├── AGENTS.md                               # <= 110-line core ruleset (matches skills/infrasmith/SKILL.md body byte-for-byte)
 ├── README.md                               # Product docs, badges, gates, reliability ladder, 9-harness install guide
 ├── INSTALL.md                              # Standalone 9-harness installation, sync, and verification guide
@@ -100,7 +100,7 @@ InfraSmith/
 │   ├── cursor-hooks.json                   # Cursor hooks: sessionStart, subagentStart, beforeSubmitPrompt, preToolUse
 │   ├── cursor-adapter.js                   # Cursor lifecycle/tool translator (Shell->Bash, StrReplace->Edit; fail-closed exit 2 on deny)
 │   ├── activation.js                       # Standalone silent standby default, one-shot/session/crew toggles & hydration state
-│   ├── tooling.js                          # Lazy-load tri-state [InfraSmith Tooling] policy (SlopTimize `st` & RustyGraphify)
+│   ├── tooling.js                          # Lazy-load tri-state [InfraSmith Tooling] policy (SlopTimize `st`, standalone `crew-graph` & Option A ownership handoff)
 │   ├── lib.js                              # Levels, personas, $CREW_CONFIG_DIR resolution, atomic state/telemetry & hook I/O
 │   ├── ensemble.js                         # 13-persona CREW_PIPELINE_ORDER + dynamic registry discovery + 9-harness Layer 2 scoping
 │   ├── enclave.js                          # Enclave target allowlists, IAM/ClickOps/FinOps/Regulated/DomainCraft/Sovereign scanners
@@ -112,7 +112,7 @@ InfraSmith/
 │   └── prompt.js                           # UserPromptSubmit parser (/infrasmith, /zack, /zoe, /ops, /crew, /infrasmith-memory, enclave, cap, share)
 ├── scripts/
 │   ├── install-all.js                      # Hermetic 9-harness installer (RT-GATE-10 shell:false, safe .cmd shim, Grok TOML merge, cache pruning)
-│   ├── install-tools.js                    # Opt-in cross-platform CLI installer for 10 audit tools (shell:false, scrubbed env, zero curl|sh)
+│   ├── install-tools.js                    # Opt-in cross-platform CLI installer for 11 audit & graph tools (shell:false, scrubbed env, SHA-256 crew-graph, zero curl|sh)
 │   ├── antigravity-mode.js                 # Antigravity 1x skills (default, agents/ -> agents.disabled/) vs 4x agents mode switcher
 │   ├── codex-config.js                     # Codex legacy multi_agent -> agents.enabled TOML migrator via codex app-server
 │   ├── cursor-sync.js                      # Cross-platform Cursor plugin/rules/skills/agents sync & idempotent ~/.cursor/hooks.json merger
@@ -161,12 +161,12 @@ InfraSmith/
     ├── context-cost.test.js                # Skill/agent byte budgets (<= 24 KiB), description <= 140B, standby 0-byte & hygiene guardrails
     ├── cursor.test.js                      # Cursor manifest, .mdc rule, cursor-adapter, cursor-sync & hardening tests
     ├── datasets-finops.test.js             # SHA-256 cloud-pricing dataset resolver, offline FinOps deltas, SLO burn-rate, TTL & SLSA tests
-    ├── graph-navigation.test.js            # SlopTimize & RustyGraphify lazy-load policy, CLI flags & zero-bloat tests
+    ├── graph-navigation.test.js            # SlopTimize & CrewGraph (`crew-graph`) lazy-load policy, Option A ownership handoff, CLI flags & zero-bloat tests
     ├── hardening.test.js                   # lib/fs-safe, Grok TOML parser, Windows shims, codex-config & isolation tests
     ├── hooks-hardening.test.js             # Atomic hook writers, symlink refusal, zero Math.random, O_NOFOLLOW bounded reads, X_OK & PATHEXT
     ├── hooks.test.js                       # Unit & integration tests for guard, deploy, prompt, enclave, ensemble & <=1100-tok SessionStart budget
     ├── infra-audit.test.js                 # Local deterministic audit engine, 7 analyzers, GHA SHA/permissions, worktree & state-lock tests
-    ├── install-tools.test.js               # Opt-in 10-tool installer (--check, --dry-run, shell:false, scrubbed env, zero curl|sh) tests
+    ├── install-tools.test.js               # Opt-in 11-tool installer (--check, --dry-run, SHA-256 crew-graph, FlashMob deferral, shell:false, scrubbed env) tests
     ├── mcp-connectors.test.js              # Read-only MCP connector templates, INV-16 env-var auth, fencing & enclave fail-closed tests
     ├── memory.test.js                      # Unified $CREW_CONFIG_DIR 3-Tier Memory, Compartment Wall, Anti-Poisoning & GRPO tests
     ├── portable.test.js                    # 9-harness parity, layout, AGENTS.md === SKILL.md, hygiene & ESM adapter tests
@@ -227,7 +227,7 @@ Setting `CREW_SOLO_PERSONA=infrasmith` forces standalone singleton mode.
   4. **Explicit env opt-in / orchestrator targeting:** `CREW_ACTIVE_PERSONA=infrasmith`, `CREW_SOLO_PERSONA=infrasmith`, `CREW_ENABLED=1`, `CREW_EAGER_LOAD=1`, `INFRASMITH_LEVEL=lite|full|paranoid`, or `INFRASMITH_AUTO_ACTIVATE=1`.
 - **No Uninvited Skill Auto-Invocation:** Every `skills/*/SKILL.md` declares `disable-model-invocation: true` in YAML frontmatter.
 - **Empty-Workspace Token Budget:** When active on an empty workspace, `SessionStart` context stays strictly `<= 1100` estimated tokens.
-- **Lazy-Load `[InfraSmith Tooling]` (`hooks/tooling.js`):** Evaluates a tri-state (`auto|enabled|disabled`) policy for SlopTimize (`st`) and RustyGraphify graph navigation from CLI/persisted `$CREW_CONFIG_DIR/agents/infrasmith/config.json`, env vars (`CREW_SLOPTIMIZE_MODE`, `CREW_GRAPH_NAVIGATION_MODE`, `ST_DISABLED=1`), and `$CREW_CONFIG_DIR/registry.json`. Emits compact `[InfraSmith Tooling]` guidance referencing `$CREW_SLOPTIMIZE_PROMPT` / `$CREW_GRAPH_NAVIGATION_PROMPT` (symlink-refused, zero raw host paths) only when relevant or explicitly opted out.
+- **Lazy-Load `[InfraSmith Tooling]` (`hooks/tooling.js`):** Evaluates a tri-state (`auto|enabled|disabled`) policy for SlopTimize (`st`) and standalone CrewGraph (`crew-graph`, canonical `.crew/graph.json`, read-only legacy fallback to `.propellerhead-graph/graph.json` and `rustygraphify-out/graph.json`) from CLI/persisted `$CREW_CONFIG_DIR/agents/infrasmith/config.json`, env vars (`CREW_SLOPTIMIZE_MODE`, `CREW_GRAPH_NAVIGATION_MODE`, `ST_DISABLED=1`), `$CREW_CONFIG_DIR/graph-owner.json` (Option A handoff: yields writes to `crew-flashmob` when installed), and `$CREW_CONFIG_DIR/registry.json`. Emits compact `[InfraSmith Tooling]` guidance referencing `$CREW_SLOPTIMIZE_PROMPT` / `$CREW_GRAPH_NAVIGATION_PROMPT` (symlink-refused, zero raw host paths) only when relevant or explicitly opted out.
 
 ---
 
@@ -329,7 +329,7 @@ All local engine, dataset, CLI installer, and MCP modules execute strictly **on 
   - Resolves `$CREW_CONFIG_DIR/datasets/cloud-pricing/current.json` -> `<version>/manifest.json` with timing-safe **SHA-256** verification, symlink rejection, and zero outbound network I/O.
   - Computes 100% offline multi-cloud FinOps cost deltas (`aws`, `gcp`, `azure`, `cloudflare`) from Terraform plans (`--plan <tfplan.json> --offline-finops`) in regulated enclaves with zero cloud credentials, plus multi-window SLO error-budget burn-rate calculations (`--slo-budget`), cloud log/storage retention TTL audits, local CIS Rego policy paths, and offline SLSA v1.0 provenance schema validation (`--slsa <provenance.json>`).
 - **Opt-In Local CLI Tool Installer (`scripts/install-tools.js`) & `crew-persona.json` `"tooling"` Discovery:**
-  - Exposed via `npm run check:tools`, `npm run install:tools -- --dry-run`, `node scripts/install-tools.js`, and `infrasmith-install-tools`. Strictly opt-in (never auto-invoked by hooks or audits) for all 10 tools (`opentofu`, `infracost`, `tflint`, `trivy`, `conftest`, `kubescape`, `hadolint`, `actionlint`, `syft`, `cosign`) using `shell: false`, scrubbed child env, Windows-safe invocation, and zero `curl | sh` / `wget | sh` pipes.
+  - Exposed via `npm run check:tools`, `npm run install:tools -- --dry-run`, `node scripts/install-tools.js`, and `infrasmith-install-tools`. Strictly opt-in (never auto-invoked by hooks or audits) for all 11 tools (`opentofu`, `infracost`, `tflint`, `trivy`, `conftest`, `kubescape`, `hadolint`, `actionlint`, `syft`, `cosign`, `crew-graph`) using `shell: false`, scrubbed child env, Windows-safe invocation, SHA-256-verified prebuilt `openasocket/crew-graph` release downloads (with `cargo` fallback and Option A deferral when `$CREW_CONFIG_DIR/graph-owner.json` is owned by `crew-flashmob`), and zero `curl | sh` / `wget | sh` pipes.
   - `crew-persona.json` declares optional relative, repo-contained `"tooling"` auto-discovery metadata (`engine: "engine/infra-audit.js"`, `toolInstaller: "scripts/install-tools.js"`, `datasets: ["cloud-pricing"]`, `foundryBuiltins: ["infracost", "tofu", "actionlint", "trivy", "syft"]`, `mcpTemplates: "mcp/connectors.json"`).
 - **Read-Only MCP Connector Templates (`mcp/connectors.json`, `engine/mcp-connectors.js`):**
   - Defines 6 read-only templates (`prometheus`, `datadog`, `cloudflare`, `vercel`, `fly`, `aws-cost-explorer`) validated by `node engine/mcp-connectors.js --list|--validate <id> [--enclave <posture>] --json`.
