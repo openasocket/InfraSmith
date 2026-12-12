@@ -313,3 +313,59 @@ test('context-cost (5): package.json keeps zero runtime dependencies, ships tool
     assert.equal(fs.existsSync(resolved), true, `tooling.${key} target must exist on disk: ${relPath}`);
   }
 });
+
+// ============================================================================
+// 6. CrewFlashMob v0.8.8 turn-cap alignment & zero soft tool-call caps
+// ============================================================================
+
+test('context-cost (6): agents/*.md turn caps meet CrewFlashMob v0.8.8 ceilings (>= 500 worker, >= 350 read-only) and skills/agents contain zero soft tool-call caps', () => {
+  const CREW_FLASHMOB_HARD_MAX = 500;
+  const CREW_FLASHMOB_READONLY_FLOOR = 350;
+
+  const agentFiles = walkFiles(path.join(ROOT, 'agents')).filter((f) => f.endsWith('.md'));
+  assert.ok(agentFiles.length >= 2, 'expected agent markdown files under agents/');
+
+  for (const filePath of agentFiles) {
+    const rel = path.relative(ROOT, filePath);
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const fm = parseFrontmatter(raw, rel);
+
+    const turnMatches = [...fm.matchAll(/^(maxTurns|max_turns)\s*:\s*([^\r\n#]+)/gm)];
+    assert.ok(turnMatches.length > 0, `${rel} must declare maxTurns in frontmatter`);
+
+    const isReadOnly = /(?:auditor|verifier|reviewer|checker)\.md$/i.test(path.basename(filePath));
+    const minFloor = isReadOnly ? CREW_FLASHMOB_READONLY_FLOOR : CREW_FLASHMOB_HARD_MAX;
+
+    for (const m of turnMatches) {
+      const key = m[1];
+      const val = Number(m[2].trim());
+      assert.ok(
+        Number.isInteger(val) && val >= minFloor,
+        `${rel} ${key}=${m[2].trim()} is below CrewFlashMob v0.8.8 floor (${minFloor})`
+      );
+    }
+  }
+
+  // Ensure neither agents/*.md nor skills/*/SKILL.md embed soft tool-call count caps
+  const softToolCallCapRes = [
+    /\b(?:at most|no more than|fewer than|max(?:imum)?(?:\s+of)?|cap(?:ped)?\s+at|limit(?:ed)?\s+to)\s+\d+\s+tool[\s-]?calls?\b/i,
+    /\btool[\s-]?calls?\s*(?:<=|<|cap(?:ped)?(?:\s+at)?|limit(?:ed)?(?:\s+to)?)\s*\d+\b/i,
+  ];
+  const briefFiles = [
+    ...agentFiles,
+    ...walkFiles(path.join(ROOT, 'skills')).filter((f) => path.basename(f) === 'SKILL.md'),
+  ];
+  assert.ok(briefFiles.length > 0, 'expected agent and skill briefs to check');
+
+  for (const filePath of briefFiles) {
+    const rel = path.relative(ROOT, filePath);
+    const raw = fs.readFileSync(filePath, 'utf8');
+    for (const re of softToolCallCapRes) {
+      assert.equal(
+        re.test(raw),
+        false,
+        `${rel} must not contain a soft tool-call count cap matching ${re}`
+      );
+    }
+  }
+});

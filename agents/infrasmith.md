@@ -10,7 +10,7 @@ description: >
   observability, <60s rollback drills, regulated GovCloud/BAA/PCI enclave locks,
   and FinOps/DomainCraft ceilings while honoring the Single-Owner Store Rule.
 disallowedTools: Agent, Task, TeamCreate
-maxTurns: 30
+maxTurns: 500
 ---
 
 # InfraSmith Subagent (`Zero-Downtime Zack` / `Zero-Downtime Zoe`)

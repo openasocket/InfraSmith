@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.2.2%20%C2%B7%20AGPL--3.0-0b1117?style=flat-square&labelColor=06090d&color=22c55e" alt="v0.2.2 · AGPL-3.0-only">
+  <img src="https://img.shields.io/badge/version-v0.2.3%20%C2%B7%20AGPL--3.0-0b1117?style=flat-square&labelColor=06090d&color=22c55e" alt="v0.2.3 · AGPL-3.0-only">
   <img src="https://img.shields.io/badge/node-%3E%3D18%20%C2%B7%200%20runtime%20deps-0b1117?style=flat-square&labelColor=06090d&color=38bdf8" alt="Node >=18 · 0 runtime deps">
   <img src="https://img.shields.io/badge/harnesses-9%20Harnesses-0b1117?style=flat-square&labelColor=06090d&color=a78bfa" alt="9 Harnesses">
   <img src="https://img.shields.io/badge/activation-Standalone%20Standby-0b1117?style=flat-square&labelColor=06090d&color=94a3b8" alt="Standalone Standby">
@@ -265,12 +265,12 @@ node scripts/install-all.js --harness claude,cursor --dry-run --no-pull
 ```
 
 ```text
-InfraSmith (Zero-Downtime Zack / Zoe) Hermetic 9-Harness Sync (v0.2.2 · darwin (arm64) · DRY RUN)
+InfraSmith (Zero-Downtime Zack / Zoe) Hermetic 9-Harness Sync (v0.2.3 · darwin (arm64) · DRY RUN)
 ──────────────────────────────────────────────────────────────────────────────────────
-  ✓ Claude Code            : would sync marketplace/cache -> v0.2.2 and prune superseded versions
+  ✓ Claude Code            : would sync marketplace/cache -> v0.2.3 and prune superseded versions
   ○ OpenAI Codex           : skipped (not selected)
   ...
-  ✓ Cursor                 : would sync plugin, rules, skills, agents & hooks -> v0.2.2
+  ✓ Cursor                 : would sync plugin, rules, skills, agents & hooks -> v0.2.3
 ──────────────────────────────────────────────────────────────────────────────────────
   Target harnesses : claude, cursor
   Presence registry: would register ~/.config/crew/registry/personas/infrasmith.json and append presence event to ~/.config/crew/registry/presence.jsonl
