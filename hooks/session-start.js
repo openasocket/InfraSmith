@@ -29,6 +29,7 @@ const {
   DEFAULT_INJECTION_MAX_TOKENS,
   formatMemoryInjection,
 } = require('./memory');
+const { maybeSpawnBackgroundUpdateCheck } = require('../lib/auto-update');
 
 function buildSessionContext(input = {}, env = process.env) {
   const safeInput = input || {};
@@ -96,13 +97,29 @@ async function main() {
   if (text) emitContext('SessionStart', text);
 }
 
-module.exports = { buildSessionContext };
+function triggerSoloAutoUpdate(input = {}, env = process.env, opts = {}) {
+  try {
+    const safeInput = input && typeof input === 'object' ? input : {};
+    return maybeSpawnBackgroundUpdateCheck({
+      env,
+      harness: typeof safeInput.harness === 'string' && safeInput.harness.trim()
+        ? safeInput.harness.trim()
+        : null,
+      ...opts,
+    });
+  } catch {
+    return { spawned: false, reason: 'error' };
+  }
+}
+
+module.exports = { buildSessionContext, triggerSoloAutoUpdate };
 
 
 async function _runActivatedSessionStart() {
   const input = await readInput();
   const sessionId = input.session_id || input.sessionId || '';
   const cwd = input.cwd || process.cwd();
+  triggerSoloAutoUpdate(input, process.env);
   const sDir = typeof stateDir === 'function' ? stateDir(process.env) : null;
   const act = _act.resolveActivation('infrasmith', sessionId, process.env, {
     personaStateDir: sDir,

@@ -21,7 +21,7 @@ InfraSmith/
 ├── CREW_PROTOCOL.md                        # 13-Persona Crew Universe wire protocol, single-owner store & 3-Tier Memory spec
 ├── SPEC.md                                 # This engineering specification
 ├── LICENSE                                 # GNU AGPL-3.0-only License (see LICENSE)
-├── package.json                            # Zero-dependency Node >=18 package ("name": "infrasmith", "version": "0.2.3")
+├── package.json                            # Zero-dependency Node >=18 package ("name": "infrasmith", "version": "0.2.4")
 ├── crew-persona.json                       # Self-describing Crew persona descriptor (pipelinePriority: 70, installerTargets, tooling)
 ├── favicon.ico                             # Valid 4-byte ICO header root favicon
 ├── .infrasmith.json                        # Censored single-owner store (shared in Git by default)

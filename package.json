@@ -1,6 +1,6 @@
 {
   "name": "infrasmith",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "Every deployment should be reproducible from versioned IaC, observable with a verified 1-click rollback, hard-capped on cloud spend, and locked to compliant enclaves before a single packet shifts to production.",
   "license": "AGPL-3.0-only",
@@ -12,7 +12,8 @@
   "bin": {
     "infrasmith-sync": "./scripts/install-all.js",
     "infrasmith-audit": "./engine/infra-audit.js",
-    "infrasmith-install-tools": "./scripts/install-tools.js"
+    "infrasmith-install-tools": "./scripts/install-tools.js",
+    "infrasmith-update": "./lib/auto-update.js"
   },
   "files": [
     "AGENTS.md",
@@ -57,6 +58,8 @@
     "install:tools": "node scripts/install-tools.js",
     "sync": "node scripts/install-all.js",
     "install:all": "node scripts/install-all.js",
+    "update:status": "node lib/auto-update.js status",
+    "update:check": "node lib/auto-update.js check",
     "build:assets": "node scripts/build-assets.js"
   }
 }

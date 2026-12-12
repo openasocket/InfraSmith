@@ -232,7 +232,7 @@ function assertSafePersonaId(value, context = 'pluginId') {
   return value;
 }
 
-function assertSafeVersion(value, fallback = '0.2.3') {
+function assertSafeVersion(value, fallback = '0.2.4') {
   const raw = typeof value === 'string' ? value.trim() : '';
   if (!raw || !SAFE_VERSION_RE.test(raw) || raw.includes('..') || raw.includes('/') || raw.includes('\\')) {
     return fallback;
@@ -243,10 +243,10 @@ function assertSafeVersion(value, fallback = '0.2.3') {
 function readCurrentVersion(rootDir = ROOT) {
   try {
     const { exists, data: pkg } = readJsonObjectSafeSync(path.join(rootDir, 'package.json'));
-    if (!exists) return '0.2.3';
-    return assertSafeVersion(pkg.version, '0.2.3');
+    if (!exists) return '0.2.4';
+    return assertSafeVersion(pkg.version, '0.2.4');
   } catch {
-    return '0.2.3';
+    return '0.2.4';
   }
 }
 

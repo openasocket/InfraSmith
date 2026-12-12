@@ -186,7 +186,7 @@ test('hardening (Class 1): SYNC_ITEMS includes lib, excludes .github/workflows a
     fs.mkdirSync(ocPluginsDir, { recursive: true });
     fs.symlinkSync(outside, path.join(ocPluginsDir, 'infrasmith.mjs'));
     assert.throws(
-      () => installer.syncOpenCode({}, sb.homeDir, '0.2.3', { env: sb.env, rootDir: ROOT, dryRun: false, skipCli: true }),
+      () => installer.syncOpenCode({}, sb.homeDir, '0.2.4', { env: sb.env, rootDir: ROOT, dryRun: false, skipCli: true }),
       /symlink/i
     );
     assert.equal(fs.readFileSync(outside, 'utf8'), 'outside');
@@ -565,6 +565,7 @@ test('hardening (Class 5): per-harness error isolation and plain-object JSON val
 test('hardening (Class 6): hardened installer scripts contain zero Math.random() and zero direct fs.writeFileSync()', () => {
   const files = [
     'lib/fs-safe.js',
+    'lib/auto-update.js',
     'scripts/install-all.js',
     'scripts/antigravity-mode.js',
     'scripts/cursor-sync.js',
