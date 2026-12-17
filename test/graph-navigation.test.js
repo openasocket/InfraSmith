@@ -21,8 +21,11 @@ function readRepoFile(relPath) {
 
 function extractSection(markdown, heading) {
   const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = new RegExp(`(^${escaped}[\\s\\S]*?)(?=\\n## |$)`, 'm').exec(markdown);
-  return match ? match[1].trim() : null;
+  const startMatch = new RegExp(`^${escaped}$`, 'm').exec(markdown);
+  if (!startMatch) return null;
+  const rest = markdown.slice(startMatch.index);
+  const nextHeadingIdx = rest.indexOf('\n## ', heading.length);
+  return (nextHeadingIdx === -1 ? rest : rest.slice(0, nextHeadingIdx)).trim();
 }
 
 function makeSandbox(prefix = 'infrasmith-tooling-test-') {
@@ -83,7 +86,7 @@ test('tooling-docs: standalone instructions include compact validate-environment
   const mainSkill = readRepoFile('skills/infrasmith/SKILL.md');
   const iacSkill = readRepoFile('skills/infrasmith-iac/SKILL.md');
 
-  // AGENTS.md and skills/infrasmith/SKILL.md must keep the Graph Navigation section compact (<= 4 lines)
+  // AGENTS.md and skills/infrasmith/SKILL.md must keep the Graph Navigation section compact (<= 5 lines: heading + blank + SlopTimize + Graph Nav + Micro-Spark)
   for (const [label, content] of [
     ['AGENTS.md', agents],
     ['skills/infrasmith/SKILL.md', mainSkill],
@@ -91,7 +94,7 @@ test('tooling-docs: standalone instructions include compact validate-environment
     const section = extractSection(content, '## Graph Navigation (On-Demand)');
     assert.ok(section, `${label} missing ## Graph Navigation (On-Demand) section`);
     const lines = section.split('\n');
-    assert.ok(lines.length <= 4, `${label} Graph Navigation section has ${lines.length} lines (must be <= 4)`);
+    assert.ok(lines.length <= 5, `${label} Graph Navigation section has ${lines.length} lines (must be <= 5)`);
   }
 
   const requiredTokens = [
@@ -131,6 +134,42 @@ test('tooling-docs: standalone instructions include compact validate-environment
     assert.match(content, /unconfigured/i, `${label} must explicitly skip unconfigured repos`);
     assert.match(content, /non-code|pure[- ]IaC/i, `${label} must explicitly skip non-code / pure-IaC repos`);
     assert.match(content, /skip cleanly otherwise/i, `${label} must state to skip cleanly otherwise`);
+  }
+});
+
+test('tooling-docs: standalone Micro-Spark hook in SKILL.md and AGENTS.md stays <= 480 UTF-8 bytes and covers gate, when, and how', () => {
+  const MAX_MICROSPARK_HOOK_BYTES = 480;
+  for (const rel of ['skills/infrasmith/SKILL.md', 'AGENTS.md']) {
+    const content = readRepoFile(rel);
+    const section = extractSection(content, '## Graph Navigation (On-Demand)');
+    assert.ok(section, `${rel} missing ## Graph Navigation (On-Demand) section`);
+    const bullet = section.split('\n').find((line) => line.startsWith('- **Micro-Spark:**'));
+    assert.ok(bullet, `${rel} missing - **Micro-Spark:** bullet in Graph Navigation section`);
+
+    const byteLenWithNewline = Buffer.byteLength(`${bullet}\n`, 'utf8');
+    assert.ok(
+      byteLenWithNewline <= MAX_MICROSPARK_HOOK_BYTES,
+      `${rel} Micro-Spark bullet is ${byteLenWithNewline} UTF-8 bytes (max ${MAX_MICROSPARK_HOOK_BYTES})`
+    );
+
+    const requiredTokens = [
+      'CREW_MICROSPARK',
+      'CREW_MICROSPARK_STANDALONE',
+      '$CREW_CONFIG_DIR/microspark.json',
+      'crew-flashmob',
+      'W1/W2',
+      'infra/deploy',
+      'scaling/latency',
+      'CI',
+      'zero-tool',
+      'queue/cron/daemon/cache',
+      'SPARK_HYPOTHESIS | id=SPK-## | breaks=A#|none',
+      'crew-flashmob microspark',
+      '--persona infrasmith',
+    ];
+    for (const token of requiredTokens) {
+      assert.ok(bullet.includes(token), `${rel} Micro-Spark bullet missing required token: ${token}`);
+    }
   }
 });
 
