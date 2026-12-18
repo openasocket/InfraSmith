@@ -7,6 +7,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const {
   assertNotSymlinkIfExists,
   assertNoSymlinksInAncestors,
@@ -23,10 +24,13 @@ const SAFE_WIN_PATHEXT = new Set(['.exe', '.cmd', '.bat']);
 const DEFAULT_WIN_PATHEXT = Object.freeze(['.exe', '.cmd', '.bat']);
 const CONTROL_CHAR_RE = /[\r\n\0]/;
 const OWNER_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const SEMVER_TOKEN_RE = /^v?(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:-([0-9A-Za-z.-]{1,32}))?$/;
+const DEFAULT_VERSION_TIMEOUT_MS = 3000;
 
 const FLASHMOB_OWNER = 'crew-flashmob';
 const PERSONA_GRAPH_OWNER = 'infrasmith';
 const CREW_GRAPH_BINARY = 'crew-graph';
+const MIN_CREW_GRAPH_VERSION = '0.4.0';
 const CREW_GRAPH_REPO_URL = 'https://github.com/openasocket/crew-graph';
 const CREW_GRAPH_STORE_REL = '.crew/graph.json';
 const LEGACY_PROPELLER_STORE_REL = '.propellerhead-graph/graph.json';
@@ -76,6 +80,109 @@ function graphOwnerConfigPath(env = process.env) {
 
 function isValidOwnerId(raw) {
   return typeof raw === 'string' && OWNER_ID_RE.test(raw.trim());
+}
+
+function isEnclaveBlocked(env = process.env, explicitEnclave = false) {
+  if (explicitEnclave === true) return true;
+  if (!env || typeof env !== 'object') return false;
+  const enc = String(env.CREW_ENCLAVE || '').trim().toLowerCase();
+  const noNet = String(env.CREW_NO_NETWORK || '').trim().toLowerCase();
+  return enc === '1' || enc === 'true' || enc === 'yes' || noNet === '1' || noNet === 'true' || noNet === 'yes';
+}
+
+function parseSemverParts(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64) return null;
+  const m = SEMVER_TOKEN_RE.exec(trimmed);
+  if (!m) return null;
+  const major = Number.parseInt(m[1], 10);
+  const minor = Number.parseInt(m[2], 10);
+  const patch = Number.parseInt(m[3], 10);
+  const prerelease = m[4] || '';
+  return {
+    major,
+    minor,
+    patch,
+    prerelease,
+    normalized: `${major}.${minor}.${patch}${prerelease ? `-${prerelease}` : ''}`,
+  };
+}
+
+function parseCrewGraphVersion(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const bounded = raw.slice(0, 512);
+  for (const tok of bounded.split(/[\s,();]+/)) {
+    if (!tok) continue;
+    const parsed = parseSemverParts(tok);
+    if (parsed) return parsed.normalized;
+  }
+  return null;
+}
+
+function compareSemver(a, b) {
+  const pa = parseSemverParts(String(a || ''));
+  const pb = parseSemverParts(String(b || ''));
+  if (!pa || !pb) return null;
+  if (pa.major !== pb.major) return pa.major < pb.major ? -1 : 1;
+  if (pa.minor !== pb.minor) return pa.minor < pb.minor ? -1 : 1;
+  if (pa.patch !== pb.patch) return pa.patch < pb.patch ? -1 : 1;
+  if (pa.prerelease === pb.prerelease) return 0;
+  if (!pa.prerelease) return 1;
+  if (!pb.prerelease) return -1;
+  return pa.prerelease < pb.prerelease ? -1 : 1;
+}
+
+function scrubVersionChildEnv(env = process.env) {
+  const scrubbed = {};
+  const blocked = new Set([
+    'NODE_OPTIONS',
+    'LD_PRELOAD',
+    'LD_LIBRARY_PATH',
+    'LD_AUDIT',
+    'DYLD_INSERT_LIBRARIES',
+    'DYLD_LIBRARY_PATH',
+    'DYLD_FALLBACK_LIBRARY_PATH',
+    'DYLD_FRAMEWORK_PATH',
+    'BASH_ENV',
+    'ENV',
+    'PROMPT_COMMAND',
+    'GIT_SSH_COMMAND',
+    'GIT_EXEC_PATH',
+  ]);
+  for (const [k, v] of Object.entries(env || {})) {
+    if (v === undefined || v === null) continue;
+    const upper = k.toUpperCase();
+    if (blocked.has(upper) || upper.startsWith('LD_') || upper.startsWith('DYLD_') || upper.startsWith('BASH_FUNC_')) {
+      continue;
+    }
+    scrubbed[k] = String(v);
+  }
+  return scrubbed;
+}
+
+function getCrewGraphVersion(binPath, options = {}) {
+  if (typeof binPath !== 'string' || !binPath.trim()) return null;
+  const env = options.env || process.env;
+  const spawnFn = typeof options.spawnFn === 'function' ? options.spawnFn : spawnSync;
+  const timeoutMs =
+    Number.isInteger(options.timeoutMs) && options.timeoutMs > 0
+      ? Math.min(options.timeoutMs, 10000)
+      : DEFAULT_VERSION_TIMEOUT_MS;
+  try {
+    const res = spawnFn(binPath, ['--version'], {
+      encoding: 'utf8',
+      shell: false,
+      windowsHide: true,
+      timeout: timeoutMs,
+      env: scrubVersionChildEnv(env),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (!res || res.error || res.status !== 0) return null;
+    return parseCrewGraphVersion(`${res.stdout || ''}\n${res.stderr || ''}`);
+  } catch {
+    return null;
+  }
 }
 
 function resolveStopDirForConfig(configDir, env = process.env) {
@@ -562,6 +669,9 @@ function resolveGraphOwnership(cwd = process.cwd(), env = process.env, options =
     ownedByFlashmob,
     canWrite: !ownedByFlashmob,
     ownerFile: globalOwner.ownerFile,
+    bootstrapCommand: ownedByFlashmob
+      ? 'crew-flashmob graph build'
+      : `crew-graph build --json --owner ${PERSONA_GRAPH_OWNER} --respect-owner`,
     refreshCommand: ownedByFlashmob
       ? 'crew-flashmob graph refresh'
       : `crew-graph build --json --owner ${PERSONA_GRAPH_OWNER} --respect-owner`,
@@ -571,13 +681,20 @@ function resolveGraphOwnership(cwd = process.cwd(), env = process.env, options =
 function buildSoloGraphCommandArgs(cwd = process.cwd(), env = process.env, options = {}) {
   const ownership = resolveGraphOwnership(cwd, env, options);
   if (ownership.ownedByFlashmob) {
+    const graphPresent =
+      options.bootstrap === true
+        ? false
+        : discoverWorktreeGraph(cwd, { throwOnSymlink: false }).present;
+    const subcmd = graphPresent ? 'refresh' : 'build';
     return {
       delegated: true,
       owner: FLASHMOB_OWNER,
       command: 'crew-flashmob',
-      args: ['graph', 'refresh'],
-      display: 'crew-flashmob graph refresh',
-      note: 'Graph ownership belongs to crew-flashmob; read .crew/graph.json read-only and delegate rebuilds to `crew-flashmob graph refresh`.',
+      args: ['graph', subcmd],
+      display: `crew-flashmob graph ${subcmd}`,
+      note: graphPresent
+        ? 'Graph ownership belongs to crew-flashmob; read .crew/graph.json read-only and delegate rebuilds to `crew-flashmob graph refresh`.'
+        : 'Graph ownership belongs to crew-flashmob and .crew/graph.json is absent; bootstrap via `crew-flashmob graph build`.',
     };
   }
   const args = ['build', '--json', '--owner', PERSONA_GRAPH_OWNER, '--respect-owner'];
@@ -768,10 +885,16 @@ module.exports = {
   FLASHMOB_OWNER,
   PERSONA_GRAPH_OWNER,
   CREW_GRAPH_BINARY,
+  MIN_CREW_GRAPH_VERSION,
   CREW_GRAPH_REPO_URL,
   CREW_GRAPH_STORE_REL,
   LEGACY_PROPELLER_STORE_REL,
   LEGACY_RUSTY_STORE_REL,
+  isEnclaveBlocked,
+  parseSemverParts,
+  parseCrewGraphVersion,
+  compareSemver,
+  getCrewGraphVersion,
   resolveCrewConfigDir,
   infrasmithConfigPath,
   crewRegistryPath,

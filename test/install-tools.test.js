@@ -10,6 +10,7 @@ const { spawnSync } = require('node:child_process');
 
 const { INFRA_TOOL_CATALOG, SCRUBBED_ENV_KEYS } = require('../engine/tool-runner');
 const {
+  MIN_CREW_GRAPH_VERSION,
   INSTALLER_CATEGORIES,
   TOOL_INSTALLER_CATEGORY,
   TOOL_INSTALL_RECIPES,
@@ -568,6 +569,102 @@ test('install-tools defers crew-graph to crew-flashmob when $CREW_CONFIG_DIR/gra
     assert.equal(execReport.summary.failed, 0);
     assert.equal(execReport.results[0].status, 'managed-by-owner');
     assert.equal(execReport.results[0].ok, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('install-tools offline crew-graph version check (MIN_CREW_GRAPH_VERSION=0.4.0), --upgrade, and --enclave hard-block', () => {
+  assert.equal(MIN_CREW_GRAPH_VERSION, '0.4.0');
+  const parsedFlags = parseCliArgs(['--tools', 'crew-graph', '--upgrade', '--enclave', '--dry-run', '--json']);
+  assert.equal(parsedFlags.upgrade, true);
+  assert.equal(parsedFlags.enclave, true);
+
+  const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'infrasmith-cg-ver-'));
+  try {
+    const binDir = path.join(tmpDir, 'bin');
+    const crewDir = path.join(tmpDir, 'crew-config');
+    fs.mkdirSync(binDir, { recursive: true });
+    const fakeBin = path.join(binDir, process.platform === 'win32' ? 'crew-graph.exe' : 'crew-graph');
+    fs.writeFileSync(fakeBin, '#!/bin/sh\necho "crew-graph 0.3.2"\n', { mode: 0o755 });
+
+    const baseEnv = { HOME: tmpDir, USERPROFILE: tmpDir, CREW_CONFIG_DIR: crewDir, PATH: binDir };
+
+    // 1. Outdated v0.3.2 < v0.4.0 flagged offline with upgrade hint
+    const outdatedPlan = buildInstallPlan({
+      platform: 'linux',
+      arch: 'x64',
+      tools: ['crew-graph'],
+      managers: { cargo: '/usr/local/bin/cargo' },
+      env: baseEnv,
+      includeDefaultDirs: false,
+      versionSpawnFn: () => ({ status: 0, stdout: 'crew-graph 0.3.2\n', stderr: '' }),
+    });
+    assert.equal(outdatedPlan.outdated, 1);
+    assert.equal(outdatedPlan.items[0].installedVersion, '0.3.2');
+    assert.equal(outdatedPlan.items[0].minVersion, '0.4.0');
+    assert.equal(outdatedPlan.items[0].outdated, true);
+    assert.match(outdatedPlan.items[0].note, /crew-flashmob graph upgrade/);
+
+    // 2. Current v0.4.0 is not outdated
+    const currentPlan = buildInstallPlan({
+      platform: 'linux',
+      arch: 'x64',
+      tools: ['crew-graph'],
+      managers: { cargo: '/usr/local/bin/cargo' },
+      env: baseEnv,
+      includeDefaultDirs: false,
+      versionSpawnFn: () => ({ status: 0, stdout: 'crew-graph 0.4.0\n', stderr: '' }),
+    });
+    assert.equal(currentPlan.outdated, 0);
+    assert.equal(currentPlan.items[0].outdated, false);
+
+    // 3. --upgrade plans cargo --force upgrade
+    const upgradePlan = buildInstallPlan({
+      platform: 'linux',
+      arch: 'x64',
+      tools: ['crew-graph'],
+      managers: { cargo: '/usr/local/bin/cargo' },
+      env: baseEnv,
+      includeDefaultDirs: false,
+      upgrade: true,
+      versionSpawnFn: () => ({ status: 0, stdout: 'crew-graph 0.3.2\n', stderr: '' }),
+    });
+    assert.equal(upgradePlan.toUpgrade, 1);
+    assert.equal(upgradePlan.items[0].action, 'upgrade');
+    assert.ok(upgradePlan.items[0].args.includes('--force'));
+
+    // 4. --enclave hard-blocks remote install/upgrade with 0 spawn calls while keeping offline version check
+    const enclavePlan = buildInstallPlan({
+      platform: 'linux',
+      arch: 'x64',
+      tools: ['crew-graph'],
+      managers: { cargo: '/usr/local/bin/cargo' },
+      env: baseEnv,
+      includeDefaultDirs: false,
+      upgrade: true,
+      enclave: true,
+      versionSpawnFn: () => ({ status: 0, stdout: 'crew-graph 0.3.2\n', stderr: '' }),
+    });
+    assert.equal(enclavePlan.enclave, true);
+    assert.equal(enclavePlan.blockedEnclave, 1);
+    assert.equal(enclavePlan.items[0].action, 'blocked-enclave');
+    assert.equal(enclavePlan.items[0].installedVersion, '0.3.2');
+    assert.equal(enclavePlan.items[0].outdated, true);
+
+    let spawnCalls = 0;
+    const enclaveReport = executeInstallPlan(enclavePlan, {
+      dryRun: false,
+      env: baseEnv,
+      spawnFn: () => {
+        spawnCalls += 1;
+        return { status: 0 };
+      },
+    });
+    assert.equal(spawnCalls, 0, '--enclave must never spawn remote downloads or installs');
+    assert.equal(enclaveReport.summary.blockedEnclave, 1);
+    assert.equal(enclaveReport.summary.failed, 0);
+    assert.equal(enclaveReport.results[0].status, 'blocked-enclave');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

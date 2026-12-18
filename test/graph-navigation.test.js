@@ -102,25 +102,17 @@ test('tooling-docs: standalone instructions include compact validate-environment
     'command -v st',
     'sloptimize.md',
     '$CREW_SLOPTIMIZE_PROMPT',
-    'command -v st crew-graph',
-    'test -f .crew/graph.json',
-    '--owner infrasmith --respect-owner',
-    'crew-flashmob graph refresh',
-    'st graph stats',
+    'CREW_GRAPH_NAVIGATION_MODE=disabled',
+    'command -v crew-graph',
+    '$CREW_CONFIG_DIR/graph-owner.json',
+    'crew-flashmob graph build',
+    'crew-graph build --json --owner infrasmith --respect-owner',
     'graph-navigation.md',
     '$CREW_GRAPH_NAVIGATION_PROMPT',
     'executiveModel.graphNavigationPromptPath',
     '$CREW_CONFIG_DIR/registry.json',
+    'GRAPH-ABSENT',
   ];
-
-  assert.ok(
-    iacSkill.includes('$CREW_CONFIG_DIR/graph-owner.json'),
-    'skills/infrasmith-iac/SKILL.md missing $CREW_CONFIG_DIR/graph-owner.json ownership check'
-  );
-  assert.ok(
-    iacSkill.includes('crew-graph build --json --owner infrasmith --respect-owner'),
-    'skills/infrasmith-iac/SKILL.md missing full solo crew-graph build command'
-  );
 
   for (const [label, content] of [
     ['AGENTS.md', agents],
@@ -131,9 +123,49 @@ test('tooling-docs: standalone instructions include compact validate-environment
       assert.ok(content.includes(token), `${label} missing tooling contract token: ${token}`);
     }
     assert.match(content, /skip/i, `${label} must explicitly state when to skip graph tools`);
-    assert.match(content, /unconfigured/i, `${label} must explicitly skip unconfigured repos`);
     assert.match(content, /non-code|pure[- ]IaC/i, `${label} must explicitly skip non-code / pure-IaC repos`);
-    assert.match(content, /skip cleanly otherwise/i, `${label} must state to skip cleanly otherwise`);
+    assert.match(content, /literal-grep/i, `${label} must explicitly skip literal-grep tasks`);
+  }
+});
+
+test('tooling-docs: crew-graph SKILL.md gate bootstraps missing .crew/graph.json without self-defeating skip-before-build and requires GRAPH-ABSENT', () => {
+  const selfDefeatingRe = /test\s+-f\s+\.crew\/graph\.json/i;
+  for (const rel of ['skills/infrasmith/SKILL.md', 'AGENTS.md', 'skills/infrasmith-iac/SKILL.md']) {
+    const content = readRepoFile(rel);
+    assert.equal(
+      selfDefeatingRe.test(content),
+      false,
+      `${rel} must not contain self-defeating "test -f .crew/graph.json" skip-before-build gate`
+    );
+    const cmdIdx = content.indexOf('command -v crew-graph');
+    const buildIdx = content.indexOf('crew-flashmob graph build');
+    const soloIdx = content.indexOf('crew-graph build --json --owner infrasmith --respect-owner');
+    const absentIdx = content.indexOf('GRAPH-ABSENT');
+    assert.ok(cmdIdx !== -1, `${rel} missing "command -v crew-graph" binary check`);
+    assert.ok(buildIdx > cmdIdx, `${rel} must bootstrap with "crew-flashmob graph build" after checking crew-graph`);
+    assert.ok(soloIdx > cmdIdx, `${rel} must include solo "crew-graph build --json --owner infrasmith --respect-owner" after checking crew-graph`);
+    assert.ok(absentIdx > cmdIdx, `${rel} must specify GRAPH-ABSENT signaling when skipped on a code repo`);
+  }
+
+  // Runtime ownership handoff: missing .crew/graph.json under crew-flashmob owner bootstraps with `graph build`
+  const sb = makeSandbox('infrasmith-graph-bootstrap-');
+  try {
+    fs.mkdirSync(sb.crewDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sb.crewDir, 'graph-owner.json'),
+      JSON.stringify({ schemaVersion: 1, owner: 'crew-flashmob', binary: 'crew-graph' }) + '\n',
+      'utf8'
+    );
+    const bootstrapCmd = tooling.buildSoloGraphCommandArgs(sb.workDir, sb.env);
+    assert.equal(bootstrapCmd.delegated, true);
+    assert.equal(bootstrapCmd.command, 'crew-flashmob');
+    assert.deepEqual(bootstrapCmd.args, ['graph', 'build']);
+    assert.equal(bootstrapCmd.display, 'crew-flashmob graph build');
+
+    const ownership = tooling.resolveGraphOwnership(sb.workDir, sb.env);
+    assert.equal(ownership.bootstrapCommand, 'crew-flashmob graph build');
+  } finally {
+    sb.cleanup();
   }
 });
 
