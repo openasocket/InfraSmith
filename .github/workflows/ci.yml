@@ -15,28 +15,20 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  test:
-    name: Node ${{ matrix.node-version }}
+  verify:
+    name: Verify (Node 24 LTS)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: ['18', '20', '22']
-
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Setup Node.js ${{ matrix.node-version }}
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
-
-      - name: Run test suite
-        run: npm test
+          node-version: '24'
 
       - name: Verify npm pack allowlist
         run: |
@@ -51,7 +43,7 @@ jobs:
               process.exit(1);
             }
             const forbidden = [
-              /\.png$/i,
+              /^(?!assets\/seal(?:-[a-z]+)*\.png$).+\.png$/i,
               /(?:^|\/)[^/]*\.iconset\//i,
               /^test\//,
               /^\.maestro\//,
@@ -110,3 +102,26 @@ jobs:
               fs.rmSync(tmp, { recursive: true, force: true });
             }
           '
+
+  test:
+    name: Node ${{ matrix.node-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['20', '22', '24']
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Run test suite
+        run: npm test

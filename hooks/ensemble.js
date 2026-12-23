@@ -448,7 +448,15 @@ function detectCrewEnsemble(selfId = 'infrasmith', cwd = process.cwd(), env = pr
 
   const home = getHomeDir(safeEnv);
   const xdgConfig = safeEnv.XDG_CONFIG_HOME || path.join(home, '.config');
-  const claudeRoot = safeEnv.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
+  const rawClaudeConfigDir =
+    typeof safeEnv.CLAUDE_CONFIG_DIR === 'string' ? safeEnv.CLAUDE_CONFIG_DIR.trim() : '';
+  const claudeRoot = rawClaudeConfigDir
+    ? path.resolve(rawClaudeConfigDir)
+    : path.join(home, '.claude');
+  const defaultClaudeRoot = path.resolve(path.join(home, '.claude'));
+  const claudeRoots = claudeRoot !== defaultClaudeRoot
+    ? [claudeRoot, defaultClaudeRoot]
+    : [claudeRoot];
   const codexRoot = safeEnv.CODEX_HOME || path.join(home, '.codex');
   const copilotRoot = safeEnv.COPILOT_HOME || path.join(home, '.copilot');
   const grokRoot = path.join(home, '.grok');
@@ -487,10 +495,14 @@ function detectCrewEnsemble(selfId = 'infrasmith', cwd = process.cwd(), env = pr
     opencode: openCodeDirs[0],
     cursor: cursorBase,
   };
+  const hasHarnessRoot = (h) => {
+    if (h === 'claude') return claudeRoots.some((r) => safeExists(r));
+    return Boolean(harnessRootFor[h] && safeExists(harnessRootFor[h]));
+  };
   const scopedHarness =
     activeHarness &&
     SUPPORTED_ENSEMBLE_HARNESSES.includes(activeHarness) &&
-    (explicitOverride || (harnessRootFor[activeHarness] && safeExists(harnessRootFor[activeHarness])))
+    (explicitOverride || hasHarnessRoot(activeHarness))
       ? activeHarness
       : null;
   const shouldScan = (h) => !scopedHarness || scopedHarness === h;
@@ -505,23 +517,50 @@ function detectCrewEnsemble(selfId = 'infrasmith', cwd = process.cwd(), env = pr
     detected.add(id);
   }
 
-  let claudeEnabled = null;
-  if (shouldScan('claude')) {
-    const claudeSettingsPath = path.join(claudeRoot, 'settings.json');
-    if (safeExists(claudeSettingsPath)) {
-      try {
-        const st = fs.lstatSync(claudeSettingsPath);
-        if (!st.isSymbolicLink() && st.isFile() && st.size > 0 && st.size <= 1024 * 1024) {
-          const parsed = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8'));
-          if (parsed && parsed.enabledPlugins && typeof parsed.enabledPlugins === 'object') {
-            claudeEnabled = parsed.enabledPlugins;
-          }
+  const isRealNonSymlinkDir = (dirPath) => {
+    try {
+      const st = fs.lstatSync(dirPath);
+      return !st.isSymbolicLink() && st.isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  const readClaudeEnabledPlugins = (rootDir) => {
+    if (!isRealNonSymlinkDir(rootDir)) return null;
+    const claudeSettingsPath = path.join(rootDir, 'settings.json');
+    if (!safeExists(claudeSettingsPath)) return null;
+    try {
+      const st = fs.lstatSync(claudeSettingsPath);
+      if (!st.isSymbolicLink() && st.isFile() && st.size > 0 && st.size <= 1024 * 1024) {
+        const parsed = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8'));
+        if (parsed && parsed.enabledPlugins && typeof parsed.enabledPlugins === 'object') {
+          return parsed.enabledPlugins;
         }
+      }
+    } catch {
+      /* ignore malformed settings */
+    }
+    return null;
+  };
+  const hasRealClaudePluginEntry = (rootDir, id) => {
+    if (!isRealNonSymlinkDir(rootDir)) return false;
+    for (const sub of [
+      path.join(rootDir, 'plugins', 'marketplaces', id),
+      path.join(rootDir, 'plugins', 'cache', id),
+    ]) {
+      try {
+        const st = fs.lstatSync(sub);
+        if (!st.isSymbolicLink() && st.isDirectory()) return true;
       } catch {
-        /* ignore malformed settings */
+        /* ignore missing or unreadable */
       }
     }
-  }
+    return false;
+  };
+
+  const claudeProfileStates = shouldScan('claude')
+    ? claudeRoots.map((r) => ({ root: r, enabled: readClaudeEnabledPlugins(r) }))
+    : [];
 
   const grokEntries = shouldScan('grok') ? safeReadDirLower(grokInstalledDir) : null;
   const copilotInstalledEntries = shouldScan('copilot')
@@ -536,22 +575,31 @@ function detectCrewEnsemble(selfId = 'infrasmith', cwd = process.cwd(), env = pr
     if (detected.has(id)) continue;
 
     // 1. Claude Code (settings.json + plugins/marketplaces/<id> + plugins/cache/<id>)
+    // Resolves active CLAUDE_CONFIG_DIR first, with safe read-only fallback to ~/.claude
+    // unless explicitly disabled in the active profile's settings.json.
     if (shouldScan('claude')) {
-      if (claudeEnabled && claudeEnabled[`${id}@${id}`] === true) {
-        detected.add(id);
-        continue;
+      let foundInClaude = false;
+      for (const profile of claudeProfileStates) {
+        if (profile.enabled && profile.enabled[`${id}@${id}`] === true) {
+          detected.add(id);
+          foundInClaude = true;
+          break;
+        }
+        const claudeExplicitlyDisabled = Boolean(
+          profile.enabled && profile.enabled[`${id}@${id}`] === false
+        );
+        if (claudeExplicitlyDisabled) {
+          // Active profile explicitly disabled this persona — stop before fallback
+          if (profile.root === claudeRoot) break;
+          continue;
+        }
+        if (hasRealClaudePluginEntry(profile.root, id)) {
+          detected.add(id);
+          foundInClaude = true;
+          break;
+        }
       }
-      const claudeExplicitlyDisabled = Boolean(
-        claudeEnabled && claudeEnabled[`${id}@${id}`] === false
-      );
-      if (
-        !claudeExplicitlyDisabled &&
-        (safeExists(path.join(claudeRoot, 'plugins', 'marketplaces', id)) ||
-          safeExists(path.join(claudeRoot, 'plugins', 'cache', id)))
-      ) {
-        detected.add(id);
-        continue;
-      }
+      if (foundInClaude) continue;
     }
 
     // 2. OpenAI Codex (plugins/cache/<id> + plugins/<id>)

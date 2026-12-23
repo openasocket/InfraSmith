@@ -100,7 +100,7 @@ function mergeCursorHooksJson(existing, pluginId, pluginDir) {
   return base;
 }
 
-function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home, dryRun = false, syncItems = [] }) {
+function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home, dryRun = false, noHooks = false, syncItems = [] }) {
   const resolvedHome = home || (env && (env.HOME || env.USERPROFILE)) || os.homedir();
   const cursorRoot = resolveCursorRoot(resolvedHome, env);
   const binPath = findCursorBinary(env);
@@ -145,9 +145,12 @@ function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home
 
   // Fail closed on corrupt hooks.json BEFORE modifying disk if hooks.json exists
   const hooksFile = path.join(cursorRoot, 'hooks.json');
-  assertNotSymlinkIfExists(hooksFile, 'cursor hooks.json');
-  const { data: existingHooks } = readJsonObjectSafeSync(hooksFile);
-  const mergedHooks = mergeCursorHooksJson(existingHooks, pluginId, pluginDest);
+  let mergedHooks = null;
+  if (!noHooks) {
+    assertNotSymlinkIfExists(hooksFile, 'cursor hooks.json');
+    const { data: existingHooks } = readJsonObjectSafeSync(hooksFile);
+    mergedHooks = mergeCursorHooksJson(existingHooks, pluginId, pluginDest);
+  }
 
   fs.mkdirSync(cursorRoot, { recursive: true });
   fs.mkdirSync(pluginDest, { recursive: true });
@@ -210,8 +213,10 @@ function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home
     }
   }
 
-  // Atomically write merged Cursor hooks into ~/.cursor/hooks.json
-  writeFileAtomicSync(hooksFile, JSON.stringify(mergedHooks, null, 2) + '\n', { mode: 0o600 });
+  // Atomically write merged Cursor hooks into ~/.cursor/hooks.json unless managed (--no-hooks)
+  if (!noHooks && mergedHooks) {
+    writeFileAtomicSync(hooksFile, JSON.stringify(mergedHooks, null, 2) + '\n', { mode: 0o600 });
+  }
 
   return {
     harness: 'Cursor',
@@ -223,7 +228,9 @@ function syncCursorHarness({ rootDir, pluginId, version, env = process.env, home
     pruned: [],
     targets: [pluginDest],
     copiedCount: items.length,
-    action: `synced plugin, rules, skills, agents & hooks -> v${version}`,
+    action: noHooks
+      ? `synced plugin, rules, skills & agents (managed --no-hooks) -> v${version}`
+      : `synced plugin, rules, skills, agents & hooks -> v${version}`,
   };
 }
 

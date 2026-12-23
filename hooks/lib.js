@@ -158,7 +158,15 @@ function agentConfigPath(env = process.env) {
 
 function claudeDir(env = process.env) {
   const safeEnv = env || process.env;
-  return safeEnv.CLAUDE_CONFIG_DIR || path.join(getHomeDir(safeEnv), '.claude');
+  const raw = typeof safeEnv.CLAUDE_CONFIG_DIR === 'string' ? safeEnv.CLAUDE_CONFIG_DIR.trim() : '';
+  return raw ? path.resolve(raw) : path.join(getHomeDir(safeEnv), '.claude');
+}
+
+function claudeDirs(env = process.env) {
+  const safeEnv = env || process.env;
+  const primary = claudeDir(safeEnv);
+  const fallback = path.resolve(path.join(getHomeDir(safeEnv), '.claude'));
+  return primary !== fallback ? [primary, fallback] : [primary];
 }
 
 function readAgentConfig(env = process.env) {
@@ -454,6 +462,7 @@ module.exports = {
   crewConfigDir,
   agentConfigPath,
   claudeDir,
+  claudeDirs,
   defaultLevel,
   defaultPersona,
   atomicWriteFile,
