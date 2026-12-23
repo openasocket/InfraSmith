@@ -54,6 +54,13 @@ const {
   findSensitiveMatch,
   sanitizeText,
 } = require('../hooks/deploy');
+const {
+  MAX_TOON_OUTPUT_BYTES,
+  encodeToon,
+  capToonPayload,
+  resolveCliOutputFormat,
+  normalizeUniformRowsForToon,
+} = require('./toon-format');
 
 const SCHEMA_VERSION = '1.0.0';
 const MAX_SUMMARY_BYTES = 8192;
@@ -1408,6 +1415,7 @@ function buildCompactSummary({
   targetRoot,
   outDir,
   maxBytes,
+  format = 'json',
   datasetStatus = null,
   offlineFinops = null,
   sloBurnBudget = null,
@@ -1420,6 +1428,12 @@ function buildCompactSummary({
   const sorted = sortFindings(findings);
   const counts = computeCounts(sorted);
   const gateVerdicts = computeGateVerdicts(sorted);
+  const isToon = format === 'toon';
+
+  const toonRetentionTtl =
+    isToon && retentionTtlFindings && Array.isArray(retentionTtlFindings.findings)
+      ? { ...retentionTtlFindings, findings: normalizeUniformRowsForToon(retentionTtlFindings.findings) }
+      : retentionTtlFindings;
 
   const summary = {
     schemaVersion: SCHEMA_VERSION,
@@ -1427,17 +1441,49 @@ function buildCompactSummary({
     enclavePosture,
     gateVerdicts,
     counts,
-    topFindings: sorted.slice(0, MAX_TOP_FINDINGS),
+    topFindings: isToon ? normalizeUniformRowsForToon(sorted) : sorted.slice(0, MAX_TOP_FINDINGS),
     toolStatus,
     ...(datasetStatus ? { datasetStatus } : {}),
     ...(offlineFinops ? { offlineFinops } : {}),
     ...(sloBurnBudget ? { sloBurnBudget } : {}),
-    ...(retentionTtlFindings ? { retentionTtlFindings } : {}),
+    ...(toonRetentionTtl ? { retentionTtlFindings: toonRetentionTtl } : {}),
     ...(slsaStatus ? { slsaStatus } : {}),
     ...(timedOut ? { timedOut: true } : {}),
     artifactPath: null,
-    truncated: sorted.length > MAX_TOP_FINDINGS || Boolean(timedOut) || Boolean(truncatedWalk),
+    truncated: isToon
+      ? Boolean(timedOut) || Boolean(truncatedWalk)
+      : sorted.length > MAX_TOP_FINDINGS || Boolean(timedOut) || Boolean(truncatedWalk),
   };
+
+  if (isToon) {
+    // Cap AFTER TOON encoding (never pre-truncate in JSON) so LLM consumers pack denser rows under <= 8 KiB.
+    const toonBudget = Math.max(64, Math.min(budget, MAX_TOON_OUTPUT_BYTES) - 1);
+    const exceededBudget = Buffer.byteLength(encodeToon(summary), 'utf8') > toonBudget;
+    const needsSpill = Boolean(outDir) || summary.truncated || exceededBudget;
+    if (needsSpill) {
+      const fullReport = {
+        schemaVersion: SCHEMA_VERSION,
+        generatedAt: new Date().toISOString(),
+        target: targetLabel,
+        enclavePosture,
+        gateVerdicts,
+        counts,
+        findings: sorted,
+        toolStatus,
+        ...(datasetStatus ? { datasetStatus } : {}),
+        ...(offlineFinops ? { offlineFinops } : {}),
+        ...(sloBurnBudget ? { sloBurnBudget } : {}),
+        ...(retentionTtlFindings ? { retentionTtlFindings } : {}),
+        ...(slsaStatus ? { slsaStatus } : {}),
+        ...(timedOut ? { timedOut: true } : {}),
+        rawToolOutputs: scrubRawOutputs(rawOutputs),
+      };
+      const { artifactDisplayPath } = writeRawReportAtomic(targetRoot, outDir, fullReport);
+      summary.artifactPath = artifactDisplayPath;
+      if (exceededBudget) summary.truncated = true;
+    }
+    return summary;
+  }
 
   let serialized = JSON.stringify(summary);
   const exceededBudget = Buffer.byteLength(serialized, 'utf8') > budget;
@@ -1824,6 +1870,7 @@ function runInfraAudit(opts = {}) {
     targetRoot,
     outDir: opts.outDir || opts.out || null,
     maxBytes,
+    format: opts.format === 'toon' ? 'toon' : 'json',
     datasetStatus,
     offlineFinops,
     sloBurnBudget,
@@ -1851,11 +1898,15 @@ function parseCliArgs(argv) {
     offlineFinops: false,
     doctor: false,
     json: true,
+    format: 'json',
     maxBytes: MAX_SUMMARY_BYTES,
     timeoutMs: DEFAULT_SCAN_TIMEOUT_MS,
     preferFoundry: false,
     help: false,
   };
+  let jsonExplicit = false;
+  let toonFlag = false;
+  const formatValues = [];
 
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
@@ -1864,7 +1915,18 @@ function parseCliArgs(argv) {
     } else if (a === '--doctor') {
       opts.doctor = true;
     } else if (a === '--json') {
-      opts.json = true;
+      jsonExplicit = true;
+    } else if (a === '--toon') {
+      toonFlag = true;
+    } else if (a === '--format') {
+      const next = args[i + 1];
+      if (next !== undefined && !next.startsWith('-')) {
+        formatValues.push(args[++i]);
+      } else {
+        formatValues.push('');
+      }
+    } else if (a.startsWith('--format=')) {
+      formatValues.push(a.slice('--format='.length));
     } else if (a === '--prefer-foundry') {
       opts.preferFoundry = true;
     } else if (a === '--slo-budget') {
@@ -1913,26 +1975,38 @@ function parseCliArgs(argv) {
     }
   }
 
+  opts.format = resolveCliOutputFormat({
+    formatValues,
+    toonFlag,
+    jsonFlag: jsonExplicit,
+    defaultFormat: 'json',
+  });
+  opts.json = opts.format === 'json';
   return opts;
 }
 
 function main(argv = process.argv.slice(2)) {
-  const opts = parseCliArgs(argv);
-  if (opts.help) {
-    process.stdout.write(
-      `${JSON.stringify({
-        usage: 'infrasmith-audit [--target <dir>] [--checks <csv>] [--enclave [posture]] [--plan <tfplan.json>] [--slsa <provenance.json>] [--slo-budget] [--offline-finops] [--out <dir>] [--doctor] [--json] [--max-bytes <n>]',
-        checks: DEFAULT_CHECKS,
-        tools: CORE_AUDIT_TOOLS,
-        maxSummaryBytes: MAX_SUMMARY_BYTES,
-      })}\n`
-    );
-    return 0;
-  }
-
   try {
+    const opts = parseCliArgs(argv);
+    if (opts.help) {
+      process.stdout.write(
+        `${JSON.stringify({
+          usage: 'infrasmith-audit [--target <dir>] [--checks <csv>] [--enclave [posture]] [--plan <tfplan.json>] [--slsa <provenance.json>] [--slo-budget] [--offline-finops] [--out <dir>] [--doctor] [--json] [--format json|toon] [--toon] [--max-bytes <n>]',
+          checks: DEFAULT_CHECKS,
+          tools: CORE_AUDIT_TOOLS,
+          maxSummaryBytes: MAX_SUMMARY_BYTES,
+        })}\n`
+      );
+      return 0;
+    }
+
     const result = opts.doctor ? runDoctor({ env: process.env }) : runInfraAudit(opts);
-    process.stdout.write(`${JSON.stringify(result)}\n`);
+    if (opts.format === 'toon') {
+      const toonBudget = Math.max(64, Math.min(clampSummaryBytes(opts.maxBytes), MAX_TOON_OUTPUT_BYTES) - 1);
+      process.stdout.write(`${capToonPayload(result, toonBudget)}\n`);
+    } else {
+      process.stdout.write(`${JSON.stringify(result)}\n`);
+    }
     return 0;
   } catch (err) {
     process.stderr.write(

@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 'use strict';
 
 // Offline multi-cloud FinOps cost-delta calculator, deterministic SRE multi-window SLO
@@ -38,6 +39,12 @@ const {
   findSensitiveMatch,
   sanitizeText,
 } = require('../hooks/deploy');
+const {
+  MAX_TOON_OUTPUT_BYTES,
+  capToonPayload,
+  resolveCliOutputFormat,
+  normalizeUniformRowsForToon,
+} = require('./toon-format');
 
 const HOURS_PER_MONTH = 730;
 const DAYS_PER_SLO_WINDOW = 30;
@@ -1874,6 +1881,195 @@ function validateSlsaProvenanceOffline(attestationPath, opts = {}) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// 6. CLI Entrypoint (`--format json|toon`, `--toon`, `--json`, <= 8 KiB TOON)
+// ---------------------------------------------------------------------------
+
+function clampFinopsMaxBytes(value) {
+  if (value === undefined || value === null) return MAX_TOON_OUTPUT_BYTES;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return MAX_TOON_OUTPUT_BYTES;
+  return Math.max(65, Math.min(MAX_TOON_OUTPUT_BYTES, Math.floor(n)));
+}
+
+function parseCliArgs(argv) {
+  const args = Array.isArray(argv) ? argv : [];
+  const opts = {
+    target: '.',
+    plan: null,
+    enclave: null,
+    finopsCapUsd: null,
+    sloBudget: false,
+    retentionTtl: false,
+    slsa: null,
+    crewConfigDir: null,
+    maxBytes: MAX_TOON_OUTPUT_BYTES,
+    json: true,
+    format: 'json',
+    help: false,
+  };
+  let jsonExplicit = false;
+  let toonFlag = false;
+  const formatValues = [];
+
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === '--help' || a === '-h') {
+      opts.help = true;
+    } else if (a === '--json') {
+      jsonExplicit = true;
+    } else if (a === '--toon') {
+      toonFlag = true;
+    } else if (a === '--format') {
+      const next = args[i + 1];
+      if (next !== undefined && !next.startsWith('-')) {
+        formatValues.push(args[++i]);
+      } else {
+        formatValues.push('');
+      }
+    } else if (a.startsWith('--format=')) {
+      formatValues.push(a.slice('--format='.length));
+    } else if (a === '--target' && i + 1 < args.length) {
+      opts.target = args[++i];
+    } else if (a.startsWith('--target=')) {
+      opts.target = a.slice('--target='.length);
+    } else if (a === '--plan' && i + 1 < args.length) {
+      opts.plan = args[++i];
+    } else if (a.startsWith('--plan=')) {
+      opts.plan = a.slice('--plan='.length);
+    } else if (a === '--enclave') {
+      const next = args[i + 1];
+      if (next && !next.startsWith('-')) {
+        opts.enclave = args[++i];
+      } else {
+        opts.enclave = 'cmmc';
+      }
+    } else if (a.startsWith('--enclave=')) {
+      opts.enclave = a.slice('--enclave='.length) || 'cmmc';
+    } else if ((a === '--cap' || a === '--finops-cap') && i + 1 < args.length) {
+      opts.finopsCapUsd = Number(args[++i]);
+    } else if (a.startsWith('--cap=')) {
+      opts.finopsCapUsd = Number(a.slice('--cap='.length));
+    } else if (a.startsWith('--finops-cap=')) {
+      opts.finopsCapUsd = Number(a.slice('--finops-cap='.length));
+    } else if (a === '--slo-budget') {
+      opts.sloBudget = true;
+    } else if (a === '--retention-ttl') {
+      opts.retentionTtl = true;
+    } else if ((a === '--slsa' || a === '--slsa-provenance') && i + 1 < args.length) {
+      opts.slsa = args[++i];
+    } else if (a.startsWith('--slsa=')) {
+      opts.slsa = a.slice('--slsa='.length);
+    } else if (a.startsWith('--slsa-provenance=')) {
+      opts.slsa = a.slice('--slsa-provenance='.length);
+    } else if (a === '--crew-config-dir' && i + 1 < args.length) {
+      opts.crewConfigDir = args[++i];
+    } else if (a.startsWith('--crew-config-dir=')) {
+      opts.crewConfigDir = a.slice('--crew-config-dir='.length);
+    } else if (a === '--max-bytes' && i + 1 < args.length) {
+      opts.maxBytes = Number(args[++i]);
+    } else if (a.startsWith('--max-bytes=')) {
+      opts.maxBytes = Number(a.slice('--max-bytes='.length));
+    }
+  }
+
+  opts.format = resolveCliOutputFormat({
+    formatValues,
+    toonFlag,
+    jsonFlag: jsonExplicit,
+    defaultFormat: 'json',
+  });
+  opts.json = opts.format === 'json';
+  return opts;
+}
+
+function projectFinopsPayloadForToon(result) {
+  if (!result || typeof result !== 'object') return result;
+  const out = { ...result };
+  if (Array.isArray(out.resources)) out.resources = normalizeUniformRowsForToon(out.resources);
+  if (Array.isArray(out.findings)) out.findings = normalizeUniformRowsForToon(out.findings);
+  if (out.retentionTtls && Array.isArray(out.retentionTtls.findings)) {
+    out.retentionTtls = {
+      ...out.retentionTtls,
+      findings: normalizeUniformRowsForToon(out.retentionTtls.findings),
+    };
+  }
+  if (out.sloBurnBudget && Array.isArray(out.sloBurnBudget.findings)) {
+    out.sloBurnBudget = {
+      ...out.sloBurnBudget,
+      findings: normalizeUniformRowsForToon(out.sloBurnBudget.findings),
+    };
+  }
+  return out;
+}
+
+function main(argv = process.argv.slice(2)) {
+  try {
+    const opts = parseCliArgs(argv);
+    if (opts.help) {
+      process.stdout.write(
+        `${JSON.stringify({
+          usage: 'finops-offline [--target <dir>] [--plan <tfplan.json|main.tf>] [--enclave [posture]] [--cap <usd>] [--slo-budget] [--retention-ttl] [--slsa <provenance.json>] [--crew-config-dir <dir>] [--json] [--format json|toon] [--toon] [--max-bytes <n>]',
+          maxToonBytes: MAX_TOON_OUTPUT_BYTES,
+        })}\n`
+      );
+      return 0;
+    }
+
+    const commonOpts = {
+      targetDir: opts.target,
+      env: process.env,
+      ...(opts.crewConfigDir ? { crewConfigDir: opts.crewConfigDir } : {}),
+    };
+    let result;
+    if (opts.slsa && !opts.plan && !opts.sloBudget && !opts.retentionTtl) {
+      result = validateSlsaProvenanceOffline(opts.slsa, { ...commonOpts, targetRoot: opts.target });
+    } else if (opts.retentionTtl && !opts.plan && !opts.sloBudget && !opts.slsa) {
+      result = auditRetentionTtls(opts.target, commonOpts);
+    } else if (opts.sloBudget && !opts.plan && !opts.retentionTtl && !opts.slsa) {
+      const cfg = loadProjectCfgIfNeeded({ targetDir: opts.target });
+      result = computeSloBurnRates((cfg && cfg.sloTargets) || {}, commonOpts);
+    } else {
+      const finopsOpts = {
+        ...commonOpts,
+        ...(opts.enclave ? { enclavePosture: opts.enclave } : {}),
+        ...(Number.isFinite(opts.finopsCapUsd) ? { finopsCapUsd: opts.finopsCapUsd } : {}),
+        ...(opts.plan ? { planFile: toPosixRel(path.basename(String(opts.plan))) } : {}),
+      };
+      result = estimateOfflineFinopsDelta(opts.plan || null, finopsOpts);
+      if (opts.sloBudget) {
+        const cfg = loadProjectCfgIfNeeded({ targetDir: opts.target });
+        result.sloBurnBudget = computeSloBurnRates((cfg && cfg.sloTargets) || {}, commonOpts);
+      }
+      if (opts.retentionTtl) {
+        result.retentionTtls = auditRetentionTtls(opts.target, commonOpts);
+      }
+      if (opts.slsa) {
+        result.slsaStatus = validateSlsaProvenanceOffline(opts.slsa, { ...commonOpts, targetRoot: opts.target });
+      }
+    }
+
+    if (opts.format === 'toon') {
+      const toonBudget = clampFinopsMaxBytes(opts.maxBytes) - 1;
+      process.stdout.write(`${capToonPayload(projectFinopsPayloadForToon(result), toonBudget)}\n`);
+    } else {
+      process.stdout.write(`${JSON.stringify(result)}\n`);
+    }
+    return 0;
+  } catch (err) {
+    process.stderr.write(
+      `${JSON.stringify({
+        error: scrubMessage(err && err.message ? err.message : String(err), 300),
+      })}\n`
+    );
+    return 1;
+  }
+}
+
+if (require.main === module) {
+  process.exitCode = main();
+}
+
 module.exports = {
   HOURS_PER_MONTH,
   DAYS_PER_SLO_WINDOW,
@@ -1889,4 +2085,7 @@ module.exports = {
   computeSloBurnRates,
   auditRetentionTtls,
   validateSlsaProvenanceOffline,
+  parseCliArgs,
+  projectFinopsPayloadForToon,
+  main,
 };

@@ -52,7 +52,7 @@ Read the target Terraform, OpenTofu, Pulumi, AWS CDK, Helm, Kubernetes, Docker C
 
 ### On-Demand Local Audit Engine, Offline Dataset & MCP Tooling
 
-- **Deterministic Local Audit (Read-Only):** Run `node engine/infra-audit.js --target <path> --json` for a compact `<= 8 KiB` JSON summary (full raw report spills atomically to `.local/` or `--out <file>`).
+- **Deterministic Local Audit (Read-Only):** Run `node engine/infra-audit.js --target <path> --json` for a compact `<= 8 KiB` JSON summary (`--format toon` optional for compact tabular LLM-read stdout; full raw report spills atomically to `.local/` or `--out <file>`).
 - **Analyzers & Built-In Checks:** Executes installed read-only `opentofu`/`terraform`, `tflint`, `trivy config`, `conftest` (+ local `$CREW_CONFIG_DIR/datasets/cloud-pricing/` CIS Rego), `hadolint`, and `actionlint` alongside built-in GitHub Actions SHA-pinning/permissions, worktree `CREW_PORT_BASE`/`CREW_DB_PATH`/`CREW_TMP_DIR`, and remote state-lock checks.
 - **Opt-In Tool Discovery Only:** Inspect local binary availability via `node scripts/install-tools.js --check` (never auto-install tools or run mutating commands without explicit user opt-in).
 

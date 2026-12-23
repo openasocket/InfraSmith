@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 'use strict';
 
 // Gate 2 (Observable-or-Rollback) offline deterministic auditor for InfraSmith:
@@ -26,6 +27,12 @@ const {
   findSensitiveMatch,
   sanitizeText,
 } = require('../hooks/deploy');
+const {
+  MAX_TOON_OUTPUT_BYTES,
+  capToonPayload,
+  resolveCliOutputFormat,
+  normalizeUniformRowsForToon,
+} = require('./toon-format');
 
 const MAX_SCAN_FILE_BYTES = 512 * 1024;
 const MAX_SCANNED_FILES = 2000;
@@ -1217,6 +1224,129 @@ function auditRolloutReadiness(targetDir, opts = {}) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// 6. CLI Entrypoint (`--format json|toon`, `--toon`, `--json`, <= 8 KiB TOON)
+// ---------------------------------------------------------------------------
+
+function clampRolloutMaxBytes(value) {
+  if (value === undefined || value === null) return MAX_TOON_OUTPUT_BYTES;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return MAX_TOON_OUTPUT_BYTES;
+  return Math.max(65, Math.min(MAX_TOON_OUTPUT_BYTES, Math.floor(n)));
+}
+
+function parseCliArgs(argv) {
+  const args = Array.isArray(argv) ? argv : [];
+  const opts = {
+    target: '.',
+    runRollout: true,
+    runMigrations: true,
+    timeoutMs: null,
+    maxBytes: MAX_TOON_OUTPUT_BYTES,
+    json: true,
+    format: 'json',
+    help: false,
+  };
+  let jsonExplicit = false;
+  let toonFlag = false;
+  const formatValues = [];
+
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === '--help' || a === '-h') {
+      opts.help = true;
+    } else if (a === '--json') {
+      jsonExplicit = true;
+    } else if (a === '--toon') {
+      toonFlag = true;
+    } else if (a === '--format') {
+      const next = args[i + 1];
+      if (next !== undefined && !next.startsWith('-')) {
+        formatValues.push(args[++i]);
+      } else {
+        formatValues.push('');
+      }
+    } else if (a.startsWith('--format=')) {
+      formatValues.push(a.slice('--format='.length));
+    } else if (a === '--target' && i + 1 < args.length) {
+      opts.target = args[++i];
+    } else if (a.startsWith('--target=')) {
+      opts.target = a.slice('--target='.length);
+    } else if (a === '--rollout-only') {
+      opts.runRollout = true;
+      opts.runMigrations = false;
+    } else if (a === '--migrations-only') {
+      opts.runRollout = false;
+      opts.runMigrations = true;
+    } else if (a === '--timeout-ms' && i + 1 < args.length) {
+      opts.timeoutMs = Number(args[++i]);
+    } else if (a.startsWith('--timeout-ms=')) {
+      opts.timeoutMs = Number(a.slice('--timeout-ms='.length));
+    } else if (a === '--max-bytes' && i + 1 < args.length) {
+      opts.maxBytes = Number(args[++i]);
+    } else if (a.startsWith('--max-bytes=')) {
+      opts.maxBytes = Number(a.slice('--max-bytes='.length));
+    }
+  }
+
+  opts.format = resolveCliOutputFormat({
+    formatValues,
+    toonFlag,
+    jsonFlag: jsonExplicit,
+    defaultFormat: 'json',
+  });
+  opts.json = opts.format === 'json';
+  return opts;
+}
+
+function projectRolloutPayloadForToon(result) {
+  if (!result || typeof result !== 'object') return result;
+  return {
+    ...result,
+    ...(Array.isArray(result.findings) ? { findings: normalizeUniformRowsForToon(result.findings) } : {}),
+  };
+}
+
+function main(argv = process.argv.slice(2)) {
+  try {
+    const opts = parseCliArgs(argv);
+    if (opts.help) {
+      process.stdout.write(
+        `${JSON.stringify({
+          usage: 'rollout-audit [--target <dir>] [--rollout-only] [--migrations-only] [--timeout-ms <n>] [--json] [--format json|toon] [--toon] [--max-bytes <n>]',
+          maxToonBytes: MAX_TOON_OUTPUT_BYTES,
+        })}\n`
+      );
+      return 0;
+    }
+
+    const result = auditRolloutReadiness(opts.target, {
+      runRollout: opts.runRollout,
+      runMigrations: opts.runMigrations,
+      ...(Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? { timeoutMs: opts.timeoutMs } : {}),
+    });
+
+    if (opts.format === 'toon') {
+      const toonBudget = clampRolloutMaxBytes(opts.maxBytes) - 1;
+      process.stdout.write(`${capToonPayload(projectRolloutPayloadForToon(result), toonBudget)}\n`);
+    } else {
+      process.stdout.write(`${JSON.stringify(result)}\n`);
+    }
+    return 0;
+  } catch (err) {
+    process.stderr.write(
+      `${JSON.stringify({
+        error: scrubString(err && err.message ? err.message : String(err), 300),
+      })}\n`
+    );
+    return 1;
+  }
+}
+
+if (require.main === module) {
+  process.exitCode = main();
+}
+
 module.exports = {
   MAX_ROLLBACK_SLO_SECONDS,
   HUMAN_GATE_ID,
@@ -1231,4 +1361,7 @@ module.exports = {
   auditCodeMigrationContent,
   auditMigrationContent,
   auditRolloutReadiness,
+  parseCliArgs,
+  projectRolloutPayloadForToon,
+  main,
 };

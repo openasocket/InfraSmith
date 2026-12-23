@@ -47,7 +47,7 @@ Read `.infrasmith.json` (`enclavePosture`, `enclaveId`, `allowedDeployTargets`) 
 
 ### On-Demand Local Audit Engine, Offline Dataset & MCP Tooling
 
-- **Gate 2 Rollout & Migration Audit (Read-Only):** Run `node engine/infra-audit.js --target <path> --checks rollout,migrations --json` for a `<= 8 KiB` JSON summary (full report spills to `.local/` or `--out <file>`).
+- **Gate 2 Rollout & Migration Audit (Read-Only):** Run `node engine/infra-audit.js --target <path> --checks rollout,migrations --json` (or `--format toon` on `infra-audit.js` / `rollout-audit.js`) for a `<= 8 KiB` summary (full report spills to `.local/` or `--out <file>`).
 - **Verified Checks:** Audits Kubernetes/Helm/Compose/Terraform/CI rollout strategies, readiness/liveness probes, rollback commands, and expand/contract SQL migration safety (`DROP`/`ALTER`/destructive locks) without mutating cluster or repo state.
 - **Tooling & Enclave Hygiene:** Check optional local CLI availability with `node scripts/install-tools.js --check` (opt-in only); never auto-install binaries or cross regulated enclave boundaries.
 
